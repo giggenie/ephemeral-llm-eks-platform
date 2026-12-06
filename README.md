@@ -79,6 +79,13 @@ and pauses the foundation NAT gateway and SSM interface endpoints. It retains
 the foundation VPC, S3 buckets, Terraform state, ECR repository, and IAM roles.
 Configure required reviewers on `apply`, `destroy`, and `foundation-apply`.
 
+The session uses one `t3.medium` system node and one Karpenter controller
+replica. Karpenter's CRDs are managed by a separate Helm release so they can be
+upgraded with the controller. Existing clusters that installed CRDs through an
+older controller chart need the
+[Karpenter CRD ownership migration](https://karpenter.sh/v1.9/troubleshooting/#helm-error-when-installing-the-karpenter-crd-chart)
+before applying this change.
+
 The workflow stops if it finds an orphaned, unsupported, or ambiguous nonempty
 session state; review and resolve that state before retrying. It skips the
 private runner when no sessions need destruction and refuses to pause

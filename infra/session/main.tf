@@ -175,7 +175,7 @@ resource "aws_eks_node_group" "system" {
   node_group_name = "system"
   node_role_arn   = aws_iam_role.system_nodes.arn
   subnet_ids      = data.terraform_remote_state.foundation.outputs.private_subnet_ids
-  instance_types  = ["t3.small"]
+  instance_types  = ["t3.medium"]
   capacity_type   = "ON_DEMAND"
   scaling_config {
     desired_size = 1
@@ -273,18 +273,31 @@ resource "helm_release" "load_balancer_controller" {
   ]
 }
 
+resource "helm_release" "karpenter_crds" {
+  name             = "karpenter-crd"
+  namespace        = "karpenter"
+  create_namespace = true
+  repository       = "oci://public.ecr.aws/karpenter"
+  chart            = "karpenter-crd"
+  version          = "1.9.4"
+
+  depends_on = [time_sleep.eks_access_propagation]
+}
+
 resource "helm_release" "karpenter" {
   name              = "karpenter"
   namespace         = "karpenter"
   create_namespace  = true
   repository        = "oci://public.ecr.aws/karpenter"
   chart             = "karpenter"
-  version           = "1.1.1"
+  version           = "1.9.4"
   wait              = true
+  skip_crds         = true
   timeout           = 900
   dependency_update = true
 
   values = [yamlencode({
+    replicas = 1
     serviceAccount = {
       annotations = {
         "eks.amazonaws.com/role-arn" = aws_iam_role.karpenter_controller.arn
@@ -304,7 +317,8 @@ resource "helm_release" "karpenter" {
 
   depends_on = [
     time_sleep.eks_access_propagation,
-    aws_eks_node_group.system
+    aws_eks_node_group.system,
+    helm_release.karpenter_crds
   ]
 }
 
