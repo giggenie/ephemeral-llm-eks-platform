@@ -4,10 +4,6 @@ data "aws_availability_zones" "available" {
 
 data "aws_caller_identity" "current" {}
 
-data "aws_kms_alias" "ssm" {
-  name = "alias/aws/ssm"
-}
-
 data "tls_certificate" "github_actions" {
   url = "https://token.actions.githubusercontent.com/.well-known/openid-configuration"
 }
@@ -444,7 +440,7 @@ resource "aws_iam_role_policy" "runner_instance_parameter" {
       {
         Effect   = "Allow"
         Action   = ["kms:Decrypt"]
-        Resource = data.aws_kms_alias.ssm.target_key_arn
+        Resource = "*"
       }
     ]
   })
