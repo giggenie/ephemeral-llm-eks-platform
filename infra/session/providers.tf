@@ -18,15 +18,22 @@ data "aws_eks_cluster" "session" {
   depends_on = [aws_eks_cluster.session]
 }
 
-data "aws_eks_cluster_auth" "session" {
-  name       = aws_eks_cluster.session.name
-  depends_on = [aws_eks_cluster.session]
-}
-
 provider "helm" {
   kubernetes {
     host                   = data.aws_eks_cluster.session.endpoint
     cluster_ca_certificate = base64decode(data.aws_eks_cluster.session.certificate_authority[0].data)
-    token                  = data.aws_eks_cluster_auth.session.token
+
+    exec {
+      api_version = "client.authentication.k8s.io/v1beta1"
+      command     = "aws"
+      args = [
+        "eks",
+        "get-token",
+        "--cluster-name",
+        aws_eks_cluster.session.name,
+        "--region",
+        var.aws_region
+      ]
+    }
   }
 }
