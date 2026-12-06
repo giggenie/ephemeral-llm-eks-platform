@@ -161,6 +161,9 @@ test("warm and verify workflows fail closed on workload readiness", () => {
     const check = workflow.lastIndexOf("node .github/scripts/session-readiness.js");
     const metric = workflow.indexOf("MetricName=SessionVerified");
     assert.ok(check >= 0 && check < metric, file);
+    const verify = workflow.match(/  verify:\s*\n[\s\S]*?(?=\n  [a-z-]+:|\s*$)/);
+    assert.ok(verify, file);
+    assert.match(verify[0], /uses: actions\/checkout@v4/, file);
   }
 });
 

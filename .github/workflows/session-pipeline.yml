@@ -383,6 +383,7 @@ jobs:
     runs-on: [self-hosted, "${{ needs.bootstrap-verify.outputs.label }}"]
     environment: apply
     steps:
+      - uses: actions/checkout@v4
       - uses: azure/setup-kubectl@v4
         with:
           version: v1.32.13
