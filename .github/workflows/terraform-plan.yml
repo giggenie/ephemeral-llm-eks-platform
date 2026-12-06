@@ -202,6 +202,8 @@ jobs:
           kubectl -n llm-session get pods -o json | jq '.items[] | {name:.metadata.name, phase:.status.phase, containers:[.status.containerStatuses[]? | {name, ready, state}], init:[.status.initContainerStatuses[]? | {name, ready, state}]}'
           kubectl -n llm-session get events --sort-by=.lastTimestamp
           kubectl get nodepools,ec2nodeclasses -o wide
+          kubectl get nodepools,ec2nodeclasses -o json | jq '.items[] | {kind, name:.metadata.name, conditions:.status.conditions}'
+          kubectl -n karpenter logs deployment/karpenter --tail=100
 
   cleanup-test-repair:
     if: ${{ always() && needs.bootstrap-test-repair.result == 'success' && needs.bootstrap-test-repair.outputs.instance_id != '' }}
