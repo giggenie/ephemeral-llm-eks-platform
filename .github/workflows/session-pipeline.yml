@@ -250,7 +250,9 @@ jobs:
         env:
           GATEWAY_HTPASSWD: ${{ secrets.GATEWAY_HTPASSWD }}
         run: |
+          set -euo pipefail
           test -n "$GATEWAY_HTPASSWD"
+          kubectl create namespace llm-session --dry-run=client -o yaml | kubectl apply -f -
           kubectl -n llm-session create secret generic llm-session-auth \
             --from-literal=htpasswd="$GATEWAY_HTPASSWD" \
             --dry-run=client -o yaml | kubectl apply -f -

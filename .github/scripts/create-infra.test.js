@@ -67,6 +67,13 @@ test("existing session plans use the protected, dedicated read-only role", () =>
   assert.match(session, /namespaces = \["argocd", "karpenter", "kube-system"\]/);
 });
 
+test("warm-up creates the session namespace before the gateway secret", () => {
+  const workflow = read("session-pipeline.yml");
+  const namespace = workflow.indexOf("kubectl create namespace llm-session --dry-run=client -o yaml | kubectl apply -f -");
+  const secret = workflow.indexOf("kubectl -n llm-session create secret generic llm-session-auth");
+  assert.ok(namespace >= 0 && namespace < secret);
+});
+
 test("foundation plan applies only for changes and propagates errors", () => {
   const workflow = read("foundation-apply.yml").replace(/\r\n/g, "\n");
   const script = workflow.match(/          if terraform plan -input=false -out=tfplan -detailed-exitcode; then\n[\s\S]*?\n          fi/);
