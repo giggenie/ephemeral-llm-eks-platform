@@ -11,6 +11,11 @@ on:
         description: "Exact model identifier"
         required: false
         type: string
+      test_repair_node_group:
+        description: "Temporarily plan only the live test session's system node group"
+        required: false
+        type: boolean
+        default: false
   workflow_call:
     inputs:
       session_id:
@@ -105,7 +110,15 @@ jobs:
           TF_VAR_model_artifact_bucket: ${{ vars.MODEL_ARTIFACT_BUCKET }}
           TF_VAR_model_artifact_key: ${{ vars.MODEL_ARTIFACT_KEY }}
           TF_VAR_model_artifact_sha256: ${{ vars.MODEL_ARTIFACT_SHA256 }}
-        run: terraform plan -input=false -out=tfplan
+          TEST_REPAIR_NODE_GROUP: ${{ inputs.test_repair_node_group }}
+        run: |
+          if [[ "$TEST_REPAIR_NODE_GROUP" == "true" ]]; then
+            test "$TF_VAR_session_id" = "live-47669433224"
+            test "$TF_VAR_project_name" = "llm-sessions"
+            terraform plan -input=false -out=tfplan -target=aws_eks_node_group.system
+          else
+            terraform plan -input=false -out=tfplan
+          fi
       - name: Hash reviewed plan
         id: plan_hash
         working-directory: infra/session
@@ -195,6 +208,7 @@ jobs:
     secrets: inherit
 
   bootstrap-warm:
+    if: ${{ !inputs.test_repair_node_group }}
     needs: [plan, apply, cleanup-apply]
     uses: ./.github/workflows/runner-bootstrap.yml
     with:
