@@ -42,7 +42,7 @@ printf '%s  %s\n' \
   BAEBF204307BAC6193480852732F0ABA2AE97B6C5597C244F4D5558390147C40 \
   runner.tar.gz | sha256sum -c -
 tar -xzf runner.tar.gz
-dnf install -y libicu
+dnf install -y libicu nodejs
 jit_config="\$(aws ssm get-parameter --region '${AWS_REGION}' --name '${parameter_name}' --with-decryption --query Parameter.Value --output text)"
 export RUNNER_ALLOW_RUNASROOT=1
 ./run.sh --jitconfig "\$jit_config"
