@@ -391,6 +391,16 @@ resource "aws_iam_role_policy" "github_runner" {
       },
       {
         Effect   = "Allow"
+        Action   = ["ec2:CreateTags"]
+        Resource = "*"
+        Condition = {
+          StringEquals = {
+            "ec2:CreateAction" = "RunInstances"
+          }
+        }
+      },
+      {
+        Effect   = "Allow"
         Action   = ["ssm:GetParameter"]
         Resource = "arn:aws:ssm:${var.aws_region}::parameter/aws/service/ami-amazon-linux-latest/al2023-ami-kernel-default-x86_64"
       },
