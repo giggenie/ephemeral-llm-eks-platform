@@ -27,7 +27,7 @@ case "${1:-}" in
 #!/bin/bash
 set -euo pipefail
 exec > >(tee -a /var/log/ephemeral-runner.log | logger -t ephemeral-runner -s 2>/dev/console) 2>&1
-for tool in aws curl jq tar gzip; do
+for tool in aws curl jq tar gzip sha256sum; do
   command -v "\$tool" >/dev/null || {
     echo "Required command is missing: \$tool" >&2
     exit 1
@@ -38,10 +38,9 @@ cd /opt/actions-runner
 curl --fail --silent --show-error --location \
   --output runner.tar.gz \
   https://github.com/actions/runner/releases/download/v2.323.0/actions-runner-linux-x64-2.323.0.tar.gz
-curl --fail --silent --show-error --location \
-  --output runner.tar.gz.sha256 \
-  https://github.com/actions/runner/releases/download/v2.323.0/actions-runner-linux-x64-2.323.0.tar.gz.sha256
-grep ' runner.tar.gz$' runner.tar.gz.sha256 | sha256sum -c -
+printf '%s  %s\n' \
+  0DBC9BF5A58620FC52CB6CC0448ABCCA964A8D74B5F39773B7AFCAD9AB691E19 \
+  runner.tar.gz | sha256sum -c -
 tar -xzf runner.tar.gz
 jit_config="\$(aws ssm get-parameter --region '${AWS_REGION}' --name '${parameter_name}' --with-decryption --query Parameter.Value --output text)"
 ./run.sh --jitconfig "\$jit_config"
