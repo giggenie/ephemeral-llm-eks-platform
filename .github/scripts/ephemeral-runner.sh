@@ -37,9 +37,9 @@ mkdir -p /opt/actions-runner
 cd /opt/actions-runner
 curl --fail --silent --show-error --location \
   --output runner.tar.gz \
-  https://github.com/actions/runner/releases/download/v2.323.0/actions-runner-linux-x64-2.323.0.tar.gz
+  https://github.com/actions/runner/releases/download/v2.338.2/actions-runner-linux-x64-2.338.2.tar.gz
 printf '%s  %s\n' \
-  0DBC9BF5A58620FC52CB6CC0448ABCCA964A8D74B5F39773B7AFCAD9AB691E19 \
+  BAEBF204307BAC6193480852732F0ABA2AE97B6C5597C244F4D5558390147C40 \
   runner.tar.gz | sha256sum -c -
 tar -xzf runner.tar.gz
 dnf install -y libicu
