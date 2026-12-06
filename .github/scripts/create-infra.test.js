@@ -104,7 +104,7 @@ test("warm-up generates an Argo application patch with the configured model", ()
         ACM_CERTIFICATE_ARN: "arn:certificate",
         ALB_SECURITY_GROUP_ID: "sg-alb",
         VPC_CIDR: "10.0.0.0/16",
-        KARPENTER_ROLE_NAME: "node-role",
+        KARPENTER_INSTANCE_PROFILE_NAME: "node-profile",
         PRIVATE_SUBNET_IDS_JSON: '["subnet-a","subnet-b"]',
         CLUSTER_SECURITY_GROUP_ID: "sg-cluster",
       },
@@ -116,7 +116,35 @@ test("warm-up generates an Argo application patch with the configured model", ()
     assert.match(values, /model:\n  replicas: 1\n/);
     assert.match(values, /name: "model \\"quoted\\""/);
     assert.match(values, /artifactUri: "s3:\/\/models\/model\.tar\.gz"/);
+    assert.match(values, /instanceProfileName: "node-profile"/);
+    assert.match(values, /securityGroupId: "sg-cluster"/);
     assert.match(values, /    - "subnet-a"\n    - "subnet-b"/);
+    assert.equal(patch.spec.source.targetRevision, undefined);
+    const branchResult = spawnSync("python3", ["-c", embedded[1].replace(/^ {10}/gm, "")], {
+      cwd: directory,
+      encoding: "utf8",
+      env: {
+        ...process.env,
+        PROJECT_NAME: "project",
+        SESSION_ID: "session",
+        MODEL_ROLE_ARN: "arn:example",
+        MODEL_NAME: "model",
+        MODEL_ARTIFACT_BUCKET: "models",
+        MODEL_ARTIFACT_KEY: "model.tar.gz",
+        MODEL_ARTIFACT_SHA256: "a".repeat(64),
+        INGRESS_HOSTNAME: "example.test",
+        ACM_CERTIFICATE_ARN: "arn:certificate",
+        ALB_SECURITY_GROUP_ID: "sg-alb",
+        KARPENTER_INSTANCE_PROFILE_NAME: "node-profile",
+        PRIVATE_SUBNET_IDS_JSON: '["subnet-a"]',
+        CLUSTER_SECURITY_GROUP_ID: "sg-cluster",
+        TEST_CHART_FROM_BRANCH: "true",
+        GITHUB_SHA: "a".repeat(40),
+      },
+    });
+    if (branchResult.error) throw branchResult.error;
+    assert.equal(branchResult.status, 0, branchResult.stderr);
+    assert.equal(JSON.parse(fs.readFileSync(path.join(directory, "application-patch.json"), "utf8")).spec.source.targetRevision, "a".repeat(40));
   } finally {
     fs.rmSync(directory, { recursive: true, force: true });
   }

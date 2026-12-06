@@ -61,6 +61,12 @@ resource "aws_security_group" "vpc_endpoints" {
   }
 }
 
+resource "aws_security_group" "session_ssm" {
+  name        = "${var.project_name}-session-ssm"
+  description = "Session node access to the private SSM endpoint."
+  vpc_id      = aws_vpc.main.id
+}
+
 resource "aws_internet_gateway" "main" {
   vpc_id = aws_vpc.main.id
 }
@@ -147,7 +153,7 @@ resource "aws_vpc_endpoint" "ssm" {
   service_name        = "com.amazonaws.${var.aws_region}.ssm"
   vpc_endpoint_type   = "Interface"
   subnet_ids          = aws_subnet.private[*].id
-  security_group_ids  = [aws_security_group.vpc_endpoints.id]
+  security_group_ids  = [aws_security_group.vpc_endpoints.id, aws_security_group.session_ssm.id]
   private_dns_enabled = true
 }
 

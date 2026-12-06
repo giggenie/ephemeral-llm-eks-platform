@@ -147,6 +147,20 @@ resource "aws_eks_access_entry" "session_plan" {
   type          = "STANDARD"
 }
 
+resource "aws_eks_access_entry" "karpenter" {
+  cluster_name  = aws_eks_cluster.session.name
+  principal_arn = aws_iam_role.karpenter.arn
+  type          = "EC2_LINUX"
+}
+
+resource "aws_vpc_security_group_ingress_rule" "session_ssm" {
+  security_group_id            = data.terraform_remote_state.foundation.outputs.session_ssm_security_group_id
+  referenced_security_group_id = aws_eks_cluster.session.vpc_config[0].cluster_security_group_id
+  ip_protocol                  = "tcp"
+  from_port                    = 443
+  to_port                      = 443
+}
+
 resource "aws_eks_access_policy_association" "session_plan_secrets" {
   cluster_name  = aws_eks_cluster.session.name
   principal_arn = data.terraform_remote_state.foundation.outputs.github_session_plan_role_arn

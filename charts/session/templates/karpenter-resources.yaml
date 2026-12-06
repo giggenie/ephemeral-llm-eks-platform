@@ -7,7 +7,7 @@ spec:
   amiFamily: AL2
   amiSelectorTerms:
     - alias: al2@latest
-  role: {{ .Values.karpenter.roleName | quote }}
+  instanceProfile: {{ .Values.karpenter.instanceProfileName | quote }}
   subnetSelectorTerms:
     {{- range .Values.karpenter.subnetIds }}
     - id: {{ . | quote }}

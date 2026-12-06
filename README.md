@@ -84,6 +84,11 @@ and pauses the foundation NAT gateway and SSM interface endpoints. It retains
 the foundation VPC, S3 buckets, Terraform state, ECR repository, and IAM roles.
 Configure required reviewers on `apply`, `destroy`, and `foundation-apply`.
 
+The foundation provides a dedicated security group on the private SSM endpoint.
+Each session allows only its EKS node security group to reach it over HTTPS and
+removes that rule when the session is destroyed. Karpenter uses the
+Terraform-managed node instance profile and an EKS node access entry.
+
 Warm-up requests one model replica through Argo CD and waits for the current
 application configuration to be synced and healthy, with both the model and
 gateway deployments ready. Verification publishes `SessionVerified` only when

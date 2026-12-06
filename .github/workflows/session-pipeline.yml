@@ -21,6 +21,11 @@ on:
         required: false
         type: boolean
         default: false
+      test_chart_from_branch:
+        description: "Temporarily use this branch's chart for the live test session"
+        required: false
+        type: boolean
+        default: false
   workflow_call:
     inputs:
       session_id:
@@ -269,7 +274,13 @@ jobs:
           INGRESS_HOSTNAME: ${{ vars.INGRESS_HOSTNAME }}
           ACM_CERTIFICATE_ARN: ${{ vars.ACM_CERTIFICATE_ARN }}
           AWS_REGION: ${{ vars.AWS_REGION }}
+          TEST_CHART_FROM_BRANCH: ${{ inputs.test_chart_from_branch }}
         run: |
+          if [[ "$TEST_CHART_FROM_BRANCH" == "true" ]]; then
+            test "$SESSION_ID" = "live-47669433224"
+            test "$PROJECT_NAME" = "llm-sessions"
+            test "$GITHUB_REF" = "refs/heads/giggenie-unified-destroy-pipeline"
+          fi
           model_role_arn="arn:aws:iam::$(aws sts get-caller-identity --query Account --output text):role/${PROJECT_NAME}-${SESSION_ID}-model"
           export VPC_CIDR="$(aws ec2 describe-vpcs \
             --filters "Name=tag:Project,Values=${PROJECT_NAME}" "Name=tag:Lifecycle,Values=persistent" \
@@ -281,9 +292,9 @@ jobs:
               --query 'Vpcs[0].VpcId' --output text)" \
               "Name=tag:kubernetes.io/role/internal-elb,Values=1" \
             --query 'sort_by(Subnets,&AvailabilityZone)[].SubnetId' --output json)"
-          cluster_security_group_id="$(aws ec2 describe-security-groups \
-            --filters "Name=group-name,Values=${PROJECT_NAME}-${SESSION_ID}-cluster" \
-            --query 'SecurityGroups[0].GroupId' --output text)"
+          cluster_security_group_id="$(aws eks describe-cluster \
+            --name "${PROJECT_NAME}-${SESSION_ID}" \
+            --query 'cluster.resourcesVpcConfig.clusterSecurityGroupId' --output text)"
           test "$cluster_security_group_id" != "None"
           alb_security_group_id="$(aws ec2 describe-security-groups \
             --filters "Name=group-name,Values=${PROJECT_NAME}-${SESSION_ID}-alb" \
@@ -291,7 +302,7 @@ jobs:
           test "$alb_security_group_id" != "None"
           MODEL_ROLE_ARN="$model_role_arn" \
           ALB_SECURITY_GROUP_ID="$alb_security_group_id" \
-          KARPENTER_ROLE_NAME="${PROJECT_NAME}-${SESSION_ID}-karpenter" \
+          KARPENTER_INSTANCE_PROFILE_NAME="${PROJECT_NAME}-${SESSION_ID}-karpenter" \
           PRIVATE_SUBNET_IDS_JSON="$private_subnet_ids_json" \
           CLUSTER_SECURITY_GROUP_ID="$cluster_security_group_id" \
           PROJECT_NAME="$PROJECT_NAME" \
@@ -330,7 +341,7 @@ jobs:
               "  httpsEgressCidr: \"0.0.0.0/0\"",
               "karpenter:",
               "  enabled: true",
-              f"  roleName: {scalar(os.environ['KARPENTER_ROLE_NAME'])}",
+              f"  instanceProfileName: {scalar(os.environ['KARPENTER_INSTANCE_PROFILE_NAME'])}",
               "  subnetIds:",
               *[f"    - {scalar(subnet_id)}" for subnet_id in private_subnet_ids],
               f"  securityGroupId: {scalar(os.environ['CLUSTER_SECURITY_GROUP_ID'])}",
@@ -338,6 +349,8 @@ jobs:
               "",
           ])
           patch = {"spec": {"source": {"helm": {"values": values}}}}
+          if os.environ.get("TEST_CHART_FROM_BRANCH") == "true":
+              patch["spec"]["source"]["targetRevision"] = os.environ["GITHUB_SHA"]
           Path("application-patch.json").write_text(json.dumps(patch), encoding="utf-8")
           PY
           kubectl -n argocd patch application llm-session --type merge --patch-file application-patch.json

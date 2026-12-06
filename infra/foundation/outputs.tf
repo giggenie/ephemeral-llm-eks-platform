@@ -10,6 +10,10 @@ output "runner_security_group_id" {
   value = aws_security_group.runner.id
 }
 
+output "session_ssm_security_group_id" {
+  value = aws_security_group.session_ssm.id
+}
+
 output "public_subnet_ids" {
   value = aws_subnet.public[*].id
 }
