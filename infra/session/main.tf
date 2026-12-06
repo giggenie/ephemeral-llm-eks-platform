@@ -138,7 +138,7 @@ resource "aws_eks_access_entry" "github" {
 resource "aws_eks_access_policy_association" "github_admin" {
   cluster_name  = aws_eks_cluster.session.name
   principal_arn = data.terraform_remote_state.foundation.outputs.github_apply_role_arn
-  policy_arn    = "arn:aws:eks::aws:cluster-access-policy/AmazonEKSAdminPolicy"
+  policy_arn    = "arn:aws:eks::aws:cluster-access-policy/AmazonEKSClusterAdminPolicy"
 
   access_scope {
     type = "cluster"
