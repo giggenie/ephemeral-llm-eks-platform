@@ -11,6 +11,14 @@ on:
         description: "Exact model identifier (optional)"
         required: false
         type: string
+  workflow_call:
+    inputs:
+      session_id:
+        required: false
+        type: string
+      model_name:
+        required: false
+        type: string
 
 permissions:
   contents: read
