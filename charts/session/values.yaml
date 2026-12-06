@@ -1,5 +1,7 @@
 session:
   namespace: llm-session
+  projectName: ""
+  id: ""
   expiresAt: ""
 
 serviceAccount:
@@ -35,6 +37,7 @@ ingress:
   enabled: true
   hostname: ""
   certificateArn: ""
+  securityGroupIds: []
 
 resources:
   gateway:
@@ -54,3 +57,14 @@ resources:
 
 metrics:
   enabled: true
+
+networkPolicy:
+  vpcCidr: 10.40.0.0/16
+  httpsEgressCidr: 0.0.0.0/0
+
+karpenter:
+  enabled: false
+  roleName: ""
+  subnetIds: []
+  securityGroupId: ""
+  onDemandFallbackEnabled: true

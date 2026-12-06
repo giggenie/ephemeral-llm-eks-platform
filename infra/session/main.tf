@@ -10,15 +10,6 @@ data "terraform_remote_state" "foundation" {
 
 data "aws_caller_identity" "current" {}
 
-resource "aws_eip" "nat" {
-  domain = "vpc"
-}
-
-resource "aws_nat_gateway" "session" {
-  allocation_id = aws_eip.nat.id
-  subnet_id     = data.terraform_remote_state.foundation.outputs.public_subnet_ids[0]
-}
-
 resource "aws_route_table" "private" {
   for_each = {
     for subnet_id in data.terraform_remote_state.foundation.outputs.private_subnet_ids :
@@ -46,7 +37,7 @@ resource "aws_route" "private_nat" {
 
   route_table_id         = each.value.id
   destination_cidr_block = "0.0.0.0/0"
-  nat_gateway_id         = aws_nat_gateway.session.id
+  nat_gateway_id         = data.terraform_remote_state.foundation.outputs.nat_gateway_id
 }
 
 resource "aws_vpc_endpoint_route_table_association" "s3" {
@@ -66,6 +57,53 @@ resource "aws_security_group" "endpoint" {
     from_port   = 443
     to_port     = 443
     cidr_blocks = [data.terraform_remote_state.foundation.outputs.vpc_cidr]
+  }
+
+  egress {
+    protocol    = "-1"
+    from_port   = 0
+    to_port     = 0
+    cidr_blocks = ["0.0.0.0/0"]
+  }
+}
+
+resource "aws_security_group" "cluster" {
+  name        = "${var.project_name}-${var.session_id}-cluster"
+  description = "Private EKS control-plane access for the session."
+  vpc_id      = data.terraform_remote_state.foundation.outputs.vpc_id
+
+  ingress {
+    protocol        = "tcp"
+    from_port       = 443
+    to_port         = 443
+    security_groups = [data.terraform_remote_state.foundation.outputs.runner_security_group_id]
+  }
+
+  ingress {
+    protocol  = "-1"
+    from_port = 0
+    to_port   = 0
+    self      = true
+  }
+
+  egress {
+    protocol    = "-1"
+    from_port   = 0
+    to_port     = 0
+    cidr_blocks = ["0.0.0.0/0"]
+  }
+}
+
+resource "aws_security_group" "alb" {
+  name        = "${var.project_name}-${var.session_id}-alb"
+  description = "Public HTTPS ingress for the session model gateway."
+  vpc_id      = data.terraform_remote_state.foundation.outputs.vpc_id
+
+  ingress {
+    protocol    = "tcp"
+    from_port   = 443
+    to_port     = 443
+    cidr_blocks = ["0.0.0.0/0"]
   }
 
   egress {
@@ -151,9 +189,10 @@ resource "aws_eks_cluster" "session" {
 
   vpc_config {
     subnet_ids              = data.terraform_remote_state.foundation.outputs.private_subnet_ids
+    security_group_ids      = [aws_security_group.cluster.id]
     endpoint_private_access = true
-    endpoint_public_access  = true
-    public_access_cidrs     = var.eks_public_access_cidrs
+    endpoint_public_access  = var.eks_public_access_enabled
+    public_access_cidrs     = var.eks_public_access_enabled ? var.eks_public_access_cidrs : []
   }
 
   access_config {
@@ -168,10 +207,19 @@ resource "aws_eks_cluster" "session" {
 }
 
 resource "aws_eks_access_entry" "github" {
-  cluster_name      = aws_eks_cluster.session.name
-  principal_arn     = data.terraform_remote_state.foundation.outputs.github_apply_role_arn
-  type              = "STANDARD"
-  kubernetes_groups = ["system:masters"]
+  cluster_name  = aws_eks_cluster.session.name
+  principal_arn = data.terraform_remote_state.foundation.outputs.github_apply_role_arn
+  type          = "STANDARD"
+}
+
+resource "aws_eks_access_policy_association" "github_admin" {
+  cluster_name  = aws_eks_cluster.session.name
+  principal_arn = data.terraform_remote_state.foundation.outputs.github_apply_role_arn
+  policy_arn    = "arn:aws:eks::aws:cluster-access-policy/AmazonEKSAdminPolicy"
+
+  access_scope {
+    type = "cluster"
+  }
 }
 
 resource "aws_eks_node_group" "system" {
@@ -198,8 +246,9 @@ resource "aws_eks_node_group" "system" {
 }
 
 resource "aws_eks_addon" "vpc_cni" {
-  cluster_name = aws_eks_cluster.session.name
-  addon_name   = "vpc-cni"
+  cluster_name         = aws_eks_cluster.session.name
+  addon_name           = "vpc-cni"
+  configuration_values = jsonencode({ enableNetworkPolicy = "true" })
 }
 
 resource "aws_eks_addon" "kube_proxy" {
@@ -235,6 +284,44 @@ resource "helm_release" "argocd" {
   depends_on = [aws_eks_node_group.system]
 }
 
+resource "helm_release" "load_balancer_controller" {
+  name              = "aws-load-balancer-controller"
+  namespace         = "kube-system"
+  repository        = "https://aws.github.io/eks-charts"
+  chart             = "aws-load-balancer-controller"
+  version           = "1.10.1"
+  wait              = true
+  timeout           = 900
+  dependency_update = true
+
+  set {
+    name  = "clusterName"
+    value = aws_eks_cluster.session.name
+  }
+
+  set {
+    name  = "region"
+    value = var.aws_region
+  }
+
+  set {
+    name  = "vpcId"
+    value = data.terraform_remote_state.foundation.outputs.vpc_id
+  }
+
+  values = [yamlencode({
+    serviceAccount = {
+      create = true
+      name   = "aws-load-balancer-controller"
+      annotations = {
+        "eks.amazonaws.com/role-arn" = aws_iam_role.load_balancer_controller.arn
+      }
+    }
+  })]
+
+  depends_on = [aws_eks_addon.coredns]
+}
+
 resource "helm_release" "karpenter" {
   name              = "karpenter"
   namespace         = "karpenter"
@@ -245,6 +332,14 @@ resource "helm_release" "karpenter" {
   wait              = true
   timeout           = 900
   dependency_update = true
+
+  values = [yamlencode({
+    serviceAccount = {
+      annotations = {
+        "eks.amazonaws.com/role-arn" = aws_iam_role.karpenter_controller.arn
+      }
+    }
+  })]
 
   set {
     name  = "settings.clusterName"
@@ -262,6 +357,47 @@ resource "helm_release" "karpenter" {
 resource "aws_sqs_queue" "karpenter" {
   name                      = "${var.project_name}-${var.session_id}-interruptions"
   message_retention_seconds = 300
+}
+
+resource "aws_cloudwatch_event_rule" "karpenter_interruption" {
+  name        = "${var.project_name}-${var.session_id}-karpenter-interruption"
+  description = "Forward EC2 interruption events to Karpenter."
+
+  event_pattern = jsonencode({
+    source = ["aws.ec2"]
+    detail-type = [
+      "EC2 Instance State-change Notification",
+      "EC2 Spot Instance Interruption Warning",
+      "EC2 Instance Rebalance Recommendation",
+      "EC2 Dedicated Host State-change Notification"
+    ]
+  })
+}
+
+resource "aws_cloudwatch_event_target" "karpenter_interruption" {
+  rule = aws_cloudwatch_event_rule.karpenter_interruption.name
+  arn  = aws_sqs_queue.karpenter.arn
+}
+
+resource "aws_sqs_queue_policy" "karpenter" {
+  queue_url = aws_sqs_queue.karpenter.id
+
+  policy = jsonencode({
+    Version = "2012-10-17"
+    Statement = [{
+      Effect = "Allow"
+      Principal = {
+        Service = "events.amazonaws.com"
+      }
+      Action   = "sqs:SendMessage"
+      Resource = aws_sqs_queue.karpenter.arn
+      Condition = {
+        ArnEquals = {
+          "aws:SourceArn" = aws_cloudwatch_event_rule.karpenter_interruption.arn
+        }
+      }
+    }]
+  })
 }
 
 resource "aws_iam_role" "karpenter" {
@@ -285,38 +421,58 @@ resource "aws_iam_instance_profile" "karpenter" {
 }
 
 resource "aws_iam_role_policy" "karpenter" {
-  role = aws_iam_role.karpenter.id
+  role = aws_iam_role.karpenter_controller.id
 
   policy = jsonencode({
     Version = "2012-10-17"
-    Statement = [{
-      Effect = "Allow"
-      Action = [
-        "ec2:CreateFleet",
-        "ec2:RunInstances",
-        "ec2:TerminateInstances",
-        "ec2:Describe*",
-        "ec2:CreateTags",
-        "ec2:DeleteLaunchTemplate",
-        "ec2:CreateLaunchTemplate",
-        "ec2:CreateLaunchTemplateVersion",
-        "iam:PassRole",
-        "ssm:GetParameter",
-        "sqs:ReceiveMessage",
-        "sqs:DeleteMessage",
-        "sqs:GetQueueAttributes"
-      ]
-      Resource = "*"
-    }]
+    Statement = [
+      {
+        Effect = "Allow"
+        Action = [
+          "ec2:CreateFleet",
+          "ec2:RunInstances",
+          "ec2:TerminateInstances",
+          "ec2:Describe*",
+          "ec2:CreateTags",
+          "ec2:DeleteLaunchTemplate",
+          "ec2:CreateLaunchTemplate",
+          "ec2:CreateLaunchTemplateVersion",
+          "ssm:GetParameter",
+          "sqs:ReceiveMessage",
+          "sqs:DeleteMessage",
+          "sqs:GetQueueAttributes",
+          "sqs:GetQueueUrl",
+          "pricing:GetProducts"
+        ]
+        Resource = "*"
+      },
+      {
+        Effect   = "Allow"
+        Action   = ["eks:DescribeCluster"]
+        Resource = aws_eks_cluster.session.arn
+      },
+      {
+        Effect   = "Allow"
+        Action   = ["iam:PassRole"]
+        Resource = aws_iam_role.karpenter.arn
+      }
+    ]
   })
 }
 
-resource "kubernetes_namespace" "session" {
-  metadata {
-    name = "llm-session"
-  }
+resource "aws_iam_role_policy_attachment" "karpenter_node_worker" {
+  role       = aws_iam_role.karpenter.name
+  policy_arn = "arn:aws:iam::aws:policy/AmazonEKSWorkerNodePolicy"
+}
 
-  depends_on = [helm_release.argocd]
+resource "aws_iam_role_policy_attachment" "karpenter_node_cni" {
+  role       = aws_iam_role.karpenter.name
+  policy_arn = "arn:aws:iam::aws:policy/AmazonEKS_CNI_Policy"
+}
+
+resource "aws_iam_role_policy_attachment" "karpenter_node_ecr" {
+  role       = aws_iam_role.karpenter.name
+  policy_arn = "arn:aws:iam::aws:policy/AmazonEC2ContainerRegistryPullOnly"
 }
 
 locals {

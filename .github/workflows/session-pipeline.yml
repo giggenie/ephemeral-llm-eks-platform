@@ -21,13 +21,22 @@ concurrency:
   cancel-in-progress: false
 
 jobs:
+  bootstrap-plan:
+    uses: ./.github/workflows/runner-bootstrap.yml
+    with:
+      label: ephemeral-${{ github.run_id }}-plan
+      environment: plan
+    secrets: inherit
+
   plan:
-    runs-on: ubuntu-latest
+    needs: bootstrap-plan
+    runs-on: [self-hosted, "${{ needs.bootstrap-plan.outputs.label }}"]
     environment: plan
     outputs:
       session_id: ${{ steps.context.outputs.session_id }}
       model_name: ${{ steps.context.outputs.model_name }}
       expires_at: ${{ steps.context.outputs.expires_at }}
+      plan_sha256: ${{ steps.plan_hash.outputs.sha256 }}
     steps:
       - uses: actions/checkout@v4
       - uses: hashicorp/setup-terraform@v3
@@ -84,15 +93,42 @@ jobs:
           TF_VAR_model_artifact_key: ${{ vars.MODEL_ARTIFACT_KEY }}
           TF_VAR_model_artifact_sha256: ${{ vars.MODEL_ARTIFACT_SHA256 }}
         run: terraform plan -input=false -out=tfplan
+      - name: Hash reviewed plan
+        id: plan_hash
+        working-directory: infra/session
+        run: |
+          sha256="$(sha256sum tfplan | cut -d' ' -f1)"
+          echo "$sha256" > tfplan.sha256
+          echo "sha256=${sha256}" >> "$GITHUB_OUTPUT"
       - uses: actions/upload-artifact@v4
         with:
           name: session-plan-${{ github.run_id }}
-          path: infra/session/tfplan
+          path: |
+            infra/session/tfplan
+            infra/session/tfplan.sha256
           retention-days: 1
 
+  cleanup-plan:
+    if: ${{ always() }}
+    needs: [plan, bootstrap-plan]
+    uses: ./.github/workflows/runner-cleanup.yml
+    with:
+      instance_id: ${{ needs.bootstrap-plan.outputs.instance_id }}
+      parameter_name: ${{ needs.bootstrap-plan.outputs.parameter_name }}
+      environment: plan
+    secrets: inherit
+
+  bootstrap-apply:
+    needs: [plan, cleanup-plan]
+    uses: ./.github/workflows/runner-bootstrap.yml
+    with:
+      label: ephemeral-${{ github.run_id }}-apply
+      environment: apply
+    secrets: inherit
+
   apply:
-    needs: plan
-    runs-on: ubuntu-latest
+    needs: [plan, bootstrap-apply]
+    runs-on: [self-hosted, "${{ needs.bootstrap-apply.outputs.label }}"]
     environment: apply
     steps:
       - uses: actions/checkout@v4
@@ -101,6 +137,13 @@ jobs:
         with:
           name: session-plan-${{ github.run_id }}
           path: infra/session
+      - name: Verify reviewed plan
+        working-directory: infra/session
+        env:
+          EXPECTED_PLAN_SHA256: ${{ needs.plan.outputs.plan_sha256 }}
+        run: |
+          actual="$(sha256sum tfplan | cut -d' ' -f1)"
+          test "$actual" = "$EXPECTED_PLAN_SHA256"
       - uses: aws-actions/configure-aws-credentials@v4
         with:
           aws-region: ${{ vars.AWS_REGION }}
@@ -127,9 +170,27 @@ jobs:
           TF_VAR_model_artifact_sha256: ${{ vars.MODEL_ARTIFACT_SHA256 }}
         run: terraform apply -auto-approve -input=false tfplan
 
+  cleanup-apply:
+    if: ${{ always() }}
+    needs: [apply, bootstrap-apply]
+    uses: ./.github/workflows/runner-cleanup.yml
+    with:
+      instance_id: ${{ needs.bootstrap-apply.outputs.instance_id }}
+      parameter_name: ${{ needs.bootstrap-apply.outputs.parameter_name }}
+      environment: apply
+    secrets: inherit
+
+  bootstrap-warm:
+    needs: [plan, apply, cleanup-apply]
+    uses: ./.github/workflows/runner-bootstrap.yml
+    with:
+      label: ephemeral-${{ github.run_id }}-warm
+      environment: apply
+    secrets: inherit
+
   warm:
-    needs: [plan, apply]
-    runs-on: ubuntu-latest
+    needs: [plan, apply, bootstrap-warm]
+    runs-on: [self-hosted, "${{ needs.bootstrap-warm.outputs.label }}"]
     environment: apply
     steps:
       - uses: actions/checkout@v4
@@ -161,9 +222,35 @@ jobs:
           SESSION_ID: ${{ needs.plan.outputs.session_id }}
           INGRESS_HOSTNAME: ${{ vars.INGRESS_HOSTNAME }}
           ACM_CERTIFICATE_ARN: ${{ vars.ACM_CERTIFICATE_ARN }}
+          AWS_REGION: ${{ vars.AWS_REGION }}
         run: |
           model_role_arn="arn:aws:iam::$(aws sts get-caller-identity --query Account --output text):role/${PROJECT_NAME}-${SESSION_ID}-model"
-          MODEL_ROLE_ARN="$model_role_arn" python - <<'PY'
+          export VPC_CIDR="$(aws ec2 describe-vpcs \
+            --filters "Name=tag:Project,Values=${PROJECT_NAME}" "Name=tag:Lifecycle,Values=persistent" \
+            --query 'Vpcs[0].CidrBlock' --output text)"
+          test "$VPC_CIDR" != "None"
+          private_subnet_ids_json="$(aws ec2 describe-subnets \
+            --filters "Name=vpc-id,Values=$(aws ec2 describe-vpcs \
+              --filters "Name=tag:Project,Values=${PROJECT_NAME}" "Name=tag:Lifecycle,Values=persistent" \
+              --query 'Vpcs[0].VpcId' --output text)" \
+              "Name=tag:kubernetes.io/role/internal-elb,Values=1" \
+            --query 'sort_by(Subnets,&AvailabilityZone)[].SubnetId' --output json)"
+          cluster_security_group_id="$(aws ec2 describe-security-groups \
+            --filters "Name=group-name,Values=${PROJECT_NAME}-${SESSION_ID}-cluster" \
+            --query 'SecurityGroups[0].GroupId' --output text)"
+          test "$cluster_security_group_id" != "None"
+          alb_security_group_id="$(aws ec2 describe-security-groups \
+            --filters "Name=group-name,Values=${PROJECT_NAME}-${SESSION_ID}-alb" \
+            --query 'SecurityGroups[0].GroupId' --output text)"
+          test "$alb_security_group_id" != "None"
+          MODEL_ROLE_ARN="$model_role_arn" \
+          ALB_SECURITY_GROUP_ID="$alb_security_group_id" \
+          KARPENTER_ROLE_NAME="${PROJECT_NAME}-${SESSION_ID}-karpenter" \
+          PRIVATE_SUBNET_IDS_JSON="$private_subnet_ids_json" \
+          CLUSTER_SECURITY_GROUP_ID="$cluster_security_group_id" \
+          PROJECT_NAME="$PROJECT_NAME" \
+          SESSION_ID="$SESSION_ID" \
+          python - <<'PY'
           import json
           import os
           from pathlib import Path
@@ -171,9 +258,13 @@ jobs:
           def scalar(value):
               return json.dumps(value)
 
+          vpc_cidr = os.environ.get("VPC_CIDR", "10.40.0.0/16")
+          private_subnet_ids = json.loads(os.environ["PRIVATE_SUBNET_IDS_JSON"])
           values = "\n".join([
               "session:",
               "  namespace: llm-session",
+              f"  projectName: {scalar(os.environ['PROJECT_NAME'])}",
+              f"  id: {scalar(os.environ['SESSION_ID'])}",
               "serviceAccount:",
               f"  roleArn: {scalar(os.environ['MODEL_ROLE_ARN'])}",
               "model:",
@@ -185,6 +276,18 @@ jobs:
               "ingress:",
               f"  hostname: {scalar(os.environ['INGRESS_HOSTNAME'])}",
               f"  certificateArn: {scalar(os.environ['ACM_CERTIFICATE_ARN'])}",
+              "  securityGroupIds:",
+              f"    - {scalar(os.environ['ALB_SECURITY_GROUP_ID'])}",
+              "networkPolicy:",
+              f"  vpcCidr: {scalar(vpc_cidr)}",
+              "  httpsEgressCidr: \"0.0.0.0/0\"",
+              "karpenter:",
+              "  enabled: true",
+              f"  roleName: {scalar(os.environ['KARPENTER_ROLE_NAME'])}",
+              "  subnetIds:",
+              *[f"    - {scalar(subnet_id)}" for subnet_id in private_subnet_ids],
+              f"  securityGroupId: {scalar(os.environ['CLUSTER_SECURITY_GROUP_ID'])}",
+              "  onDemandFallbackEnabled: true",
               "",
           ])
           patch = {"spec": {"source": {"helm": {"values": values}}}}
@@ -200,9 +303,27 @@ jobs:
       - name: Verify model service
         run: kubectl -n llm-session get pods,svc -o wide
 
+  cleanup-warm:
+    if: ${{ always() }}
+    needs: [warm, bootstrap-warm]
+    uses: ./.github/workflows/runner-cleanup.yml
+    with:
+      instance_id: ${{ needs.bootstrap-warm.outputs.instance_id }}
+      parameter_name: ${{ needs.bootstrap-warm.outputs.parameter_name }}
+      environment: apply
+    secrets: inherit
+
+  bootstrap-verify:
+    needs: [plan, warm, cleanup-warm]
+    uses: ./.github/workflows/runner-bootstrap.yml
+    with:
+      label: ephemeral-${{ github.run_id }}-verify
+      environment: apply
+    secrets: inherit
+
   verify:
-    needs: [plan, warm]
-    runs-on: ubuntu-latest
+    needs: [plan, warm, bootstrap-verify]
+    runs-on: [self-hosted, "${{ needs.bootstrap-verify.outputs.label }}"]
     environment: apply
     steps:
       - uses: aws-actions/configure-aws-credentials@v4
@@ -221,4 +342,14 @@ jobs:
           aws cloudwatch put-metric-data \
             --namespace "${{ vars.PROJECT_NAME }}" \
             --metric-data "MetricName=SessionVerified,Value=1,Unit=Count"
+
+  cleanup-verify:
+    if: ${{ always() }}
+    needs: [verify, bootstrap-verify]
+    uses: ./.github/workflows/runner-cleanup.yml
+    with:
+      instance_id: ${{ needs.bootstrap-verify.outputs.instance_id }}
+      parameter_name: ${{ needs.bootstrap-verify.outputs.parameter_name }}
+      environment: apply
+    secrets: inherit
 

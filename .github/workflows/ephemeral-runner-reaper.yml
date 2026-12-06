@@ -1,0 +1,40 @@
+name: Reap abandoned ephemeral runners
+
+on:
+  schedule:
+    - cron: "17 * * * *"
+  workflow_dispatch:
+
+permissions:
+  contents: read
+  id-token: write
+
+jobs:
+  reap:
+    runs-on: ubuntu-latest
+    environment: runner-reaper
+    steps:
+      - uses: aws-actions/configure-aws-credentials@v4
+        with:
+          aws-region: ${{ vars.AWS_REGION }}
+          role-to-assume: ${{ vars.AWS_RUNNER_ROLE_ARN }}
+      - name: Terminate stale ephemeral runners
+        env:
+          AWS_REGION: ${{ vars.AWS_REGION }}
+          PROJECT_NAME: ${{ vars.PROJECT_NAME }}
+        run: |
+          set -euo pipefail
+          cutoff="$(date -u -d '-2 hours' '+%Y-%m-%dT%H:%M:%SZ')"
+          aws ec2 describe-instances \
+            --filters "Name=tag:Project,Values=${PROJECT_NAME}" \
+              "Name=tag:EphemeralRunner,Values=true" \
+              "Name=instance-state-name,Values=pending,running,stopping,stopped" \
+            --query "Reservations[].Instances[?LaunchTime<'${cutoff}'].[InstanceId,Tags[?Key=='RunId']|[0].Value,Tags[?Key=='RunnerLabel']|[0].Value]" \
+            --output text |
+            while read -r instance_id run_id runner_label; do
+              [[ -n "$instance_id" ]] || continue
+              aws ec2 terminate-instances --instance-ids "$instance_id"
+              aws ssm delete-parameter \
+                --name "/${PROJECT_NAME}/github-runners/${run_id}/${runner_label}/jit" \
+                --region "${AWS_REGION}"
+            done

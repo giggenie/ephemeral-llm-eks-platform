@@ -88,7 +88,7 @@ It must not apply or destroy resources.
 
 ### Apply
 
-`terraform-apply.yml` requires a protected environment and reviewer approval.
+`session-pipeline.yml` requires a protected environment and reviewer approval.
 It verifies the reviewed commit and plan hash, enforces the eight-hour expiry,
 checks the session budget, and applies only the saved plan using GitHub OIDC.
 
@@ -111,6 +111,58 @@ an authenticated smoke test, and uploads timing metrics.
 4. Publish a versioned artifact to S3.
 5. Restart the coding-agent pod.
 6. Reconnect and verify the artifact and metrics.
+
+### Runner and network access
+
+GitHub Actions remains the lifecycle control plane, but each privileged
+workflow job launches one ephemeral EC2 runner in a private foundation subnet.
+The GitHub-hosted bootstrap job uses OIDC to launch the instance and stores a
+short-lived GitHub App JIT runner configuration in encrypted Parameter Store.
+The instance registers with a unique run label, executes one job, and exits.
+An `always()` cleanup job terminates the instance and deletes the parameter;
+a scheduled reaper handles abandoned instances.
+
+The runner uses SSM for administration, has no inbound SSH, requires IMDSv2,
+and reaches GitHub through the persistent NAT gateway. It reaches the private
+EKS API through a dedicated runner security group. The public ALB is for model
+traffic only; it is never used as a proxy for Kubernetes API access.
+
+```mermaid
+flowchart LR
+    User[Operator or coding client]
+    GitHub[GitHub Actions<br/>OIDC and approvals]
+    Bootstrap[GitHub-hosted bootstrap<br/>OIDC + JIT token]
+    Runner[Ephemeral EC2 runner<br/>private subnet]
+    Reaper[Cleanup + scheduled reaper]
+    RunnerSG[Runner security group]
+    EKSAPI[Private EKS API endpoint]
+    ClusterSG[EKS cluster security group]
+    Nodes[Private worker nodes<br/>system and GPU]
+    ALB[Public ALB<br/>HTTPS 443]
+    Gateway[Authenticated model gateway]
+    Model[vLLM model service]
+    S3[Persistent S3<br/>versioned model archive]
+
+    GitHub -->|OIDC + launch| Bootstrap
+    Bootstrap -->|JIT config via SSM| Runner
+    Runner -->|one privileged job| GitHub
+    Reaper -->|terminate + delete token| Runner
+    Runner -->|TCP 443| RunnerSG
+    RunnerSG -->|TCP 443| ClusterSG
+    ClusterSG --> EKSAPI
+    EKSAPI --> Nodes
+    Nodes -->|S3 VPC endpoint| S3
+    User -->|HTTPS| ALB
+    ALB --> Gateway
+    Gateway --> Model
+    S3 -->|checksum-verified hydration| Model
+```
+
+The runner security group is allowed to reach the EKS cluster security group
+on TCP 443. Worker-node rules remain limited to required cluster, node, ALB,
+and VPC endpoint traffic. The EKS public endpoint is disabled for the target
+design; a temporary public `/32` operator allowlist may be used only during
+transition and must not be treated as the GitHub Actions access path.
 
 ### Destroy
 
@@ -157,7 +209,8 @@ cluster deletion.
 - GitHub Actions authenticates with AWS OIDC; no static AWS keys.
 - EKS worker nodes are private.
 - The public ALB is the only application ingress.
-- EKS API access is restricted to approved workflow/operator paths.
+- EKS API access is private and restricted by the runner and cluster security
+  groups to approved workflow paths.
 - Workloads use IRSA or EKS Pod Identity with least-privilege S3 and secret access.
 - Secrets are stored in AWS Secrets Manager and materialized only when needed.
 - Containers run as non-root with read-only filesystems and dropped capabilities.
@@ -196,3 +249,100 @@ artifact reuse should reduce repeated transfer costs.
 7. Run local formatting/rendering/validation checks.
 8. Run a bounded AWS smoke test only after credentials, region, model, and budget
    are explicitly configured.
+
+## Private runner hardening plan
+
+The current implementation is an architectural skeleton. Before a real AWS
+session, the following hardening work must align the implementation with the
+target design:
+
+- Add an ephemeral, SSM-managed self-hosted runner per privileged job in a
+  private foundation subnet, with no inbound SSH and JIT registration.
+- Add explicit runner, EKS cluster, worker-node, ALB, and VPC endpoint security
+  groups, then disable the public EKS endpoint after runner cutover.
+- Install the AWS Load Balancer Controller with least-privilege workload
+  identity; the `alb` Ingress alone cannot provision an ALB.
+- Add complete Karpenter `EC2NodeClass`, GPU Spot `NodePool`, bounded
+  On-Demand fallback, and interruption handling.
+- Bind the model deployment to its IAM-enabled ServiceAccount so checksum-
+  verified S3 hydration uses the intended least-privilege role.
+- Replace `system:masters` and broad IAM wildcards with scoped EKS policies and
+  resource-specific role permissions.
+- Make apply consume a reviewed plan bound to the commit and input set.
+- Enforce session budget and expiry guardrails, enable S3 native state locking,
+  and add state lifecycle and transport protections.
+- Harden pod filesystems, runtime volumes, and NetworkPolicy egress.
+- Move lifecycle jobs to unique VPC runners after their health check succeeds,
+  then terminate each runner in an `always()` cleanup job.
+
+### Hardening data flow
+
+```mermaid
+flowchart LR
+    GitHub[GitHub Actions<br/>OIDC + approvals]
+    Bootstrap[GitHub-hosted bootstrap<br/>OIDC]
+    Runner[Ephemeral private EC2 runner]
+    RunnerSG[Runner security group]
+    EKSAPI[Private EKS API]
+    ClusterSG[EKS cluster security group]
+    Nodes[Private system and GPU nodes]
+    Karpenter[Karpenter]
+    ALB[Public ALB]
+    ALBSG[ALB security group]
+    Gateway[Authenticated gateway]
+    Model[vLLM model]
+    S3[S3 model archive]
+
+    GitHub -->|launch + JIT config| Bootstrap
+    Bootstrap -->|SSM encrypted parameter| Runner
+    Runner -->|one job + private EKS API| EKSAPI
+    Runner -->|TCP 443| RunnerSG
+    RunnerSG -->|TCP 443| ClusterSG
+    ClusterSG --> EKSAPI
+    EKSAPI --> Nodes
+    Nodes --> Karpenter
+    Nodes -->|S3 VPC endpoint| S3
+    ALBSG --> ALB
+    ALB --> Gateway
+    Gateway --> Model
+    S3 -->|checksum-verified hydration| Model
+```
+
+### Hardening flow and edge controls
+
+1. A protected workflow validates session identity, model metadata, budget, and
+   expiry, then assumes only the required OIDC role.
+2. The VPC runner reaches the private EKS API through explicit security-group
+   rules; the ALB is never used as a Kubernetes API proxy.
+3. Terraform creates the cluster, Karpenter capacity, endpoint rules, and
+   session-scoped resources from a reviewed plan.
+4. The Load Balancer Controller reconciles the authenticated ALB Ingress.
+5. The model ServiceAccount receives only the session model S3 object access.
+6. The init container verifies the archive SHA-256 before extracting ephemeral
+   model storage for vLLM.
+7. Destroy removes ingress and session resources, then leak detection verifies
+   no session-tagged billable resources remain.
+
+The public EKS endpoint must be disabled after migration. A temporary public
+`/32` transition is an explicitly approved exception, not the steady-state
+GitHub Actions path. The runner has no inbound SSH path, apply uses reviewed
+plans, EKS access is scoped below `system:masters`, and pod egress is limited
+to required DNS, AWS, and model endpoints.
+
+### Implementation scope
+
+- Foundation Terraform: ephemeral runner launch, persistent NAT/SSM endpoints,
+  IAM, security groups,
+  state locking, lifecycle policies, and outputs.
+- Session Terraform: private EKS API, explicit security groups, scoped access,
+  current EKS version, Karpenter resources, and guardrails.
+- Session Helm chart: ServiceAccount binding, pod hardening, egress policy,
+  and ALB configuration.
+- GitHub Actions: JIT runner bootstrap, unique labels, cleanup/reaping,
+  reviewed-plan enforcement, budget/expiry checks, identity checks, and
+  private lifecycle operations.
+
+This hardening plan is the approved implementation gate. The approved runner
+design is on-demand rather than always-on: no real AWS session should be
+started until the ephemeral runner, ALB controller, Karpenter, workload
+identity, IAM, plan integrity, and lifecycle controls are verified.

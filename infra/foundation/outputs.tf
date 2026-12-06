@@ -6,6 +6,10 @@ output "vpc_cidr" {
   value = aws_vpc.main.cidr_block
 }
 
+output "runner_security_group_id" {
+  value = aws_security_group.runner.id
+}
+
 output "public_subnet_ids" {
   value = aws_subnet.public[*].id
 }
@@ -16,6 +20,22 @@ output "private_subnet_ids" {
 
 output "private_route_table_id" {
   value = aws_route_table.private.id
+}
+
+output "nat_gateway_id" {
+  value = aws_nat_gateway.main.id
+}
+
+output "runner_instance_profile_name" {
+  value = aws_iam_instance_profile.runner.name
+}
+
+output "runner_ami_parameter" {
+  value = "/aws/service/ami-amazon-linux-latest/al2023-ami-kernel-default-x86_64"
+}
+
+output "github_runner_role_arn" {
+  value = aws_iam_role.github_runner.arn
 }
 
 output "s3_vpc_endpoint_id" {

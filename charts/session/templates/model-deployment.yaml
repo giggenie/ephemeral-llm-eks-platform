@@ -19,8 +19,9 @@ spec:
         app.kubernetes.io/name: {{ include "llm-session.name" . }}
         app.kubernetes.io/component: model
     spec:
+      serviceAccountName: {{ include "llm-session.fullname" . }}-model
       nodeSelector:
-        karpenter.sh/nodepool: gpu-spot
+        workload: gpu
       tolerations:
         - key: accelerator
           operator: Equal
@@ -62,6 +63,8 @@ spec:
             {{- toYaml .Values.resources.model | nindent 12 }}
           securityContext:
             allowPrivilegeEscalation: false
+            seccompProfile:
+              type: RuntimeDefault
             capabilities:
               drop: ["ALL"]
       {{- if .Values.model.artifactUri }}

@@ -23,12 +23,6 @@ data "aws_eks_cluster_auth" "session" {
   depends_on = [aws_eks_cluster.session]
 }
 
-provider "kubernetes" {
-  host                   = data.aws_eks_cluster.session.endpoint
-  cluster_ca_certificate = base64decode(data.aws_eks_cluster.session.certificate_authority[0].data)
-  token                  = data.aws_eks_cluster_auth.session.token
-}
-
 provider "helm" {
   kubernetes {
     host                   = data.aws_eks_cluster.session.endpoint
