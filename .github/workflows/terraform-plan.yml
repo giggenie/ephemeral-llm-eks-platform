@@ -9,34 +9,19 @@ on:
       - ".github/workflows/**"
       - ".github/scripts/**"
   workflow_dispatch:
-    inputs:
-      live_create_test:
-        description: "Run the temporary create workflow live test"
-        required: false
-        type: boolean
-        default: false
 
 permissions:
   contents: read
   id-token: write
 
 jobs:
-  create-test:
-    if: ${{ inputs.live_create_test }}
-    uses: ./.github/workflows/create-infra.yml
-    with:
-      session_id: live-${{ github.run_id }}
-    secrets: inherit
-
   destroy-safety:
-    if: ${{ !inputs.live_create_test }}
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v4
       - run: node --test .github/scripts/destroy-safety.test.js .github/scripts/create-infra.test.js
 
   plan:
-    if: ${{ !inputs.live_create_test }}
     runs-on: ubuntu-latest
     environment: plan
     strategy:
