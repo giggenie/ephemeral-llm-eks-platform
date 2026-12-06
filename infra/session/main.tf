@@ -187,6 +187,12 @@ resource "aws_eks_access_policy_association" "github_admin" {
   depends_on = [aws_eks_access_entry.github]
 }
 
+resource "time_sleep" "eks_access_propagation" {
+  create_duration = "60s"
+
+  depends_on = [aws_eks_access_policy_association.github_admin]
+}
+
 resource "aws_eks_node_group" "system" {
   cluster_name    = aws_eks_cluster.session.name
   node_group_name = "system"
@@ -244,7 +250,7 @@ resource "helm_release" "argocd" {
   })]
 
   depends_on = [
-    aws_eks_access_policy_association.github_admin,
+    time_sleep.eks_access_propagation,
     aws_eks_node_group.system
   ]
 }
@@ -285,7 +291,7 @@ resource "helm_release" "load_balancer_controller" {
   })]
 
   depends_on = [
-    aws_eks_access_policy_association.github_admin,
+    time_sleep.eks_access_propagation,
     aws_eks_addon.coredns
   ]
 }
@@ -320,7 +326,7 @@ resource "helm_release" "karpenter" {
   }
 
   depends_on = [
-    aws_eks_access_policy_association.github_admin,
+    time_sleep.eks_access_propagation,
     aws_eks_node_group.system
   ]
 }
