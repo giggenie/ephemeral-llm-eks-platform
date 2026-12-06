@@ -37,3 +37,9 @@ variable "vpc_cidr" {
   type    = string
   default = "10.40.0.0/16"
 }
+
+variable "enable_idle_network" {
+  type        = bool
+  description = "Enable the NAT gateway and SSM interface endpoints needed by private runners."
+  default     = true
+}

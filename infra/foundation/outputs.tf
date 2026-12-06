@@ -23,7 +23,7 @@ output "private_route_table_id" {
 }
 
 output "nat_gateway_id" {
-  value = aws_nat_gateway.main.id
+  value = try(aws_nat_gateway.main[0].id, null)
 }
 
 output "runner_instance_profile_name" {

@@ -7,6 +7,7 @@ on:
       - "charts/**"
       - "argocd/**"
       - ".github/workflows/**"
+      - ".github/scripts/**"
   workflow_dispatch:
 
 permissions:
@@ -14,6 +15,12 @@ permissions:
   id-token: write
 
 jobs:
+  destroy-safety:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - run: node --test .github/scripts/destroy-safety.test.js
+
   plan:
     runs-on: ubuntu-latest
     environment: plan

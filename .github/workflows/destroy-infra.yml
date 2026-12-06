@@ -1,0 +1,161 @@
+name: Destroy infrastructure
+
+on:
+  workflow_dispatch:
+    inputs:
+      confirmation:
+        description: "Type DESTROY-INFRA to destroy all sessions and pause idle networking"
+        required: true
+        type: string
+
+permissions:
+  contents: read
+  id-token: write
+
+concurrency:
+  group: llm-session-lifecycle
+  cancel-in-progress: false
+
+jobs:
+  discover:
+    runs-on: ubuntu-latest
+    environment: destroy
+    outputs:
+      sessions: ${{ steps.sessions.outputs.sessions }}
+      has_sessions: ${{ steps.sessions.outputs.has_sessions }}
+    steps:
+      - uses: actions/checkout@v4
+      - name: Confirm destruction
+        env:
+          CONFIRMATION: ${{ inputs.confirmation }}
+        run: test "$CONFIRMATION" = "DESTROY-INFRA"
+      - uses: aws-actions/configure-aws-credentials@v4
+        with:
+          aws-region: ${{ vars.AWS_REGION }}
+          role-to-assume: ${{ vars.AWS_DESTROY_ROLE_ARN }}
+      - name: Discover and validate session states
+        id: sessions
+        env:
+          AWS_REGION: ${{ vars.AWS_REGION }}
+          PROJECT_NAME: ${{ vars.PROJECT_NAME }}
+          FOUNDATION_STATE_BUCKET: ${{ vars.FOUNDATION_STATE_BUCKET }}
+        run: |
+          set -euo pipefail
+          sessions="$(node .github/scripts/destroy-safety.js discover)"
+          echo "sessions=$sessions" >> "$GITHUB_OUTPUT"
+          echo "has_sessions=$(jq -r 'length > 0' <<<"$sessions")" >> "$GITHUB_OUTPUT"
+          echo "Validated sessions: $sessions"
+
+  bootstrap:
+    if: ${{ needs.discover.outputs.has_sessions == 'true' }}
+    needs: discover
+    uses: ./.github/workflows/runner-bootstrap.yml
+    with:
+      label: ephemeral-${{ github.run_id }}-destroy
+      environment: destroy
+    secrets:
+      runner_app_private_key: ${{ secrets.RUNNER_APP_PRIVATE_KEY }}
+
+  destroy:
+    needs: [discover, bootstrap]
+    runs-on: [self-hosted, "${{ needs.bootstrap.outputs.label }}"]
+    environment: destroy
+    steps:
+      - uses: actions/checkout@v4
+      - uses: hashicorp/setup-terraform@v3
+      - uses: aws-actions/configure-aws-credentials@v4
+        with:
+          aws-region: ${{ vars.AWS_REGION }}
+          role-to-assume: ${{ vars.AWS_DESTROY_ROLE_ARN }}
+      - name: Recheck session inventory
+        env:
+          AWS_REGION: ${{ vars.AWS_REGION }}
+          PROJECT_NAME: ${{ vars.PROJECT_NAME }}
+          FOUNDATION_STATE_BUCKET: ${{ vars.FOUNDATION_STATE_BUCKET }}
+          EXPECTED_SESSIONS: ${{ needs.discover.outputs.sessions }}
+        run: |
+          set -euo pipefail
+          sessions="$(node .github/scripts/destroy-safety.js discover)"
+          test "$sessions" = "$EXPECTED_SESSIONS"
+      - name: Destroy validated sessions
+        working-directory: infra/session
+        env:
+          SESSIONS: ${{ needs.discover.outputs.sessions }}
+          TF_VAR_aws_region: ${{ vars.AWS_REGION }}
+          TF_VAR_project_name: ${{ vars.PROJECT_NAME }}
+          TF_VAR_expires_at: "2099-01-01T00:00:00Z"
+          TF_VAR_foundation_state_bucket: ${{ vars.FOUNDATION_STATE_BUCKET }}
+          TF_VAR_eks_public_access_cidrs: ${{ vars.EKS_PUBLIC_ACCESS_CIDRS }}
+          TF_VAR_model_artifact_bucket: ${{ vars.MODEL_ARTIFACT_BUCKET }}
+          TF_VAR_model_artifact_key: ${{ vars.MODEL_ARTIFACT_KEY }}
+          TF_VAR_model_artifact_sha256: ${{ vars.MODEL_ARTIFACT_SHA256 }}
+        run: |
+          set -euo pipefail
+          terraform fmt -check -recursive
+          while IFS= read -r session; do
+            [[ "$session" =~ ^[a-z0-9][a-z0-9-]{0,30}$ ]]
+            export TF_VAR_session_id="$session"
+            terraform init -input=false -reconfigure \
+              -backend-config="bucket=${TF_VAR_foundation_state_bucket}" \
+              -backend-config="key=sessions/${session}/terraform.tfstate" \
+              -backend-config="region=${TF_VAR_aws_region}"
+            terraform validate
+            terraform destroy -auto-approve -input=false
+          done < <(jq -r '.[]' <<<"$SESSIONS")
+
+  cleanup:
+    if: ${{ always() && needs.bootstrap.result == 'success' && needs.bootstrap.outputs.instance_id != '' }}
+    needs: [destroy, bootstrap]
+    uses: ./.github/workflows/runner-cleanup.yml
+    with:
+      instance_id: ${{ needs.bootstrap.outputs.instance_id }}
+      parameter_name: ${{ needs.bootstrap.outputs.parameter_name }}
+      environment: destroy
+    secrets: inherit
+
+  pause-network:
+    if: ${{ always() && needs.discover.result == 'success' && (needs.discover.outputs.has_sessions == 'false' || (needs.bootstrap.result == 'success' && needs.destroy.result == 'success' && needs.cleanup.result == 'success')) }}
+    needs: [discover, bootstrap, destroy, cleanup]
+    runs-on: ubuntu-latest
+    environment: foundation-apply
+    steps:
+      - uses: actions/checkout@v4
+      - uses: hashicorp/setup-terraform@v3
+      - uses: aws-actions/configure-aws-credentials@v4
+        with:
+          aws-region: ${{ vars.AWS_REGION }}
+          role-to-assume: ${{ vars.AWS_BOOTSTRAP_ROLE_ARN }}
+      - name: Verify no sessions or VPC instances remain
+        env:
+          AWS_REGION: ${{ vars.AWS_REGION }}
+          PROJECT_NAME: ${{ vars.PROJECT_NAME }}
+          FOUNDATION_STATE_BUCKET: ${{ vars.FOUNDATION_STATE_BUCKET }}
+        run: |
+          set -euo pipefail
+          sessions="$(node .github/scripts/destroy-safety.js discover)"
+          test "$sessions" = '[]'
+          node .github/scripts/destroy-safety.js verify-network-idle
+          aws s3api head-object --bucket "$FOUNDATION_STATE_BUCKET" \
+            --key foundation/terraform.tfstate >/dev/null
+      - name: Plan and validate network pause
+        working-directory: infra/foundation
+        env:
+          AWS_REGION: ${{ vars.AWS_REGION }}
+          FOUNDATION_STATE_BUCKET: ${{ vars.FOUNDATION_STATE_BUCKET }}
+          TF_VAR_aws_region: ${{ vars.AWS_REGION }}
+          TF_VAR_project_name: ${{ vars.PROJECT_NAME }}
+          TF_VAR_github_repository: ${{ github.repository_owner }}@${{ github.repository_owner_id }}/${{ github.event.repository.name }}@${{ github.repository_id }}
+          TF_VAR_budget_limit_usd: ${{ vars.BUDGET_LIMIT_USD }}
+          TF_VAR_budget_alert_email: ${{ vars.BUDGET_ALERT_EMAIL }}
+          TF_VAR_enable_idle_network: "false"
+        run: |
+          set -euo pipefail
+          terraform init -input=false \
+            -backend-config="bucket=${FOUNDATION_STATE_BUCKET}" \
+            -backend-config="key=foundation/terraform.tfstate" \
+            -backend-config="region=${AWS_REGION}"
+          terraform fmt -check -recursive
+          terraform validate
+          terraform plan -input=false -out=network-pause.tfplan
+          terraform show -json network-pause.tfplan | node ../../.github/scripts/destroy-safety.js check-network-plan
+          terraform apply -input=false network-pause.tfplan
