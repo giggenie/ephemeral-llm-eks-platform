@@ -391,6 +391,11 @@ resource "aws_iam_role_policy" "github_runner" {
       },
       {
         Effect   = "Allow"
+        Action   = ["ssm:GetParameter"]
+        Resource = "arn:aws:ssm:${var.aws_region}::parameter/aws/service/ami-amazon-linux-latest/al2023-ami-kernel-default-x86_64"
+      },
+      {
+        Effect   = "Allow"
         Action   = ["iam:PassRole"]
         Resource = aws_iam_role.runner_instance.arn
       },
