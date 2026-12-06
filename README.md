@@ -71,18 +71,28 @@ path.
 6. Run **EKS session pipeline** with a lowercase session ID. It launches a
    private ephemeral runner for each privileged phase, creates the reviewed
    plan, applies it after approval, warms the model, and verifies the session.
-7. Run **Destroy EKS session** with `DESTROY-<session_id>`.
+7. Run **Destroy infrastructure** with `DESTROY-INFRA` when finished.
 8. Run **Check EKS session leaks** if teardown reports an error.
 
 Run **EKS session pipeline** manually when infrastructure is needed. It runs
 ordered plan, apply, warm-up, and verification jobs, then leaves the session
-running. Run **Destroy EKS session** separately when finished; it removes the
-EKS cluster, load balancers, and session-scoped ECR interface endpoints while
-retaining the persistent NAT gateway, ECR repository, and images. Configure
-required reviewers on both `apply` and `destroy`.
+running. **Destroy infrastructure** discovers validated session states,
+destroys their session resources, cleans up the private runner, and pauses the
+foundation NAT gateway and SSM interface endpoints. It retains the foundation
+VPC, S3 buckets, Terraform state, ECR repository, and IAM roles. Configure
+required reviewers on `apply`, `destroy`, and `foundation-apply`.
 
-The destroy workflow is protected and targets only the session state key. It
-must never be used against the foundation state.
+The workflow stops if it finds an orphaned, unsupported, or ambiguous nonempty
+session state; review and resolve that state before retrying. It skips the
+private runner when no sessions need destruction and refuses to pause
+networking while a cluster or instance remains in the foundation VPC. The
+foundation plan is restricted to the approved network deletions.
+
+Before starting another session, run **Apply persistent foundation** to restore
+networking. The older **Destroy EKS session** workflow remains available for
+an individual session and does not pause foundation networking. Session expiry
+is currently a tag, not an automatic destroy: the eight-hour limit requires
+manual teardown until independent expiry enforcement is implemented.
 
 ## Local checks
 
