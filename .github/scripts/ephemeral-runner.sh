@@ -44,9 +44,7 @@ printf '%s  %s\n' \
 tar -xzf runner.tar.gz
   dnf install -y libicu
 jit_config="\$(aws ssm get-parameter --region '${AWS_REGION}' --name '${parameter_name}' --with-decryption --query Parameter.Value --output text)"
-export RUNNER_ALLOW_RUNASROOT=1
-./config.sh --jitconfig "\$jit_config"
-./run.sh
+./run.sh --jitconfig "\$jit_config"
 shutdown -h now
 EOF
 
