@@ -7,11 +7,6 @@ on:
         description: "Type DESTROY-INFRA to destroy all sessions and pause idle networking"
         required: true
         type: string
-  workflow_call:
-    inputs:
-      confirmation:
-        required: true
-        type: string
 
 permissions:
   contents: read

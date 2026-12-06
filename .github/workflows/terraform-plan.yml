@@ -9,33 +9,19 @@ on:
       - ".github/workflows/**"
       - ".github/scripts/**"
   workflow_dispatch:
-    inputs:
-      confirmation:
-        description: "Use DESTROY-INFRA to test the destroy workflow"
-        required: false
-        type: string
 
 permissions:
   contents: read
   id-token: write
 
 jobs:
-  destroy-test:
-    if: ${{ github.event_name == 'workflow_dispatch' && inputs.confirmation == 'DESTROY-INFRA' }}
-    uses: ./.github/workflows/destroy-infra.yml
-    with:
-      confirmation: ${{ inputs.confirmation }}
-    secrets: inherit
-
   destroy-safety:
-    if: ${{ github.event_name != 'workflow_dispatch' || inputs.confirmation != 'DESTROY-INFRA' }}
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v4
       - run: node --test .github/scripts/destroy-safety.test.js
 
   plan:
-    if: ${{ github.event_name != 'workflow_dispatch' || inputs.confirmation != 'DESTROY-INFRA' }}
     runs-on: ubuntu-latest
     environment: plan
     strategy:
