@@ -11,13 +11,25 @@ on:
         description: "Exact model identifier"
         required: false
         type: string
+  workflow_call:
+    inputs:
+      session_id:
+        required: false
+        type: string
+      model_name:
+        required: false
+        type: string
+      orchestrated:
+        required: false
+        type: boolean
+        default: false
 
 permissions:
   contents: read
   id-token: write
 
 concurrency:
-  group: llm-session-lifecycle
+  group: ${{ inputs.orchestrated && format('llm-infra-component-{0}', github.run_id) || 'llm-session-lifecycle' }}
   cancel-in-progress: false
 
 jobs:

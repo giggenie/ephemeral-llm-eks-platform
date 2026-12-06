@@ -8,13 +8,22 @@ on:
         required: true
         type: string
         default: ephemeral-llm-state-060795928170-us-east-1
+  workflow_call:
+    inputs:
+      state_bucket:
+        required: true
+        type: string
+      orchestrated:
+        required: false
+        type: boolean
+        default: false
 
 permissions:
   contents: read
   id-token: write
 
 concurrency:
-  group: llm-session-lifecycle
+  group: ${{ inputs.orchestrated && format('llm-infra-component-{0}', github.run_id) || 'llm-session-lifecycle' }}
   cancel-in-progress: false
 
 env:
@@ -29,9 +38,12 @@ jobs:
     environment: bootstrap
     outputs:
       state_bucket: ${{ steps.context.outputs.state_bucket }}
+      has_changes: ${{ steps.plan.outputs.has_changes }}
     steps:
       - uses: actions/checkout@v4
       - uses: hashicorp/setup-terraform@v3
+        with:
+          terraform_wrapper: false
       - uses: aws-actions/configure-aws-credentials@v4
         with:
           aws-region: ${{ vars.AWS_REGION }}
@@ -99,29 +111,13 @@ jobs:
             if [[ "$public_one" != "None" && -n "$public_one" ]] && ! terraform state list | grep -Fxq 'aws_subnet.public[1]'; then
               terraform import 'aws_subnet.public[1]' "$public_one"
             fi
-            for service in ecr.api ecr.dkr; do
-              endpoint_ids="$(aws ec2 describe-vpc-endpoints \
-                --filters "Name=vpc-id,Values=${vpc_id}" "Name=service-name,Values=com.amazonaws.${AWS_REGION}.${service}" \
-                --query 'VpcEndpoints[?State==`available` || State==`pending`].VpcEndpointId' --output text)"
-              if [[ -n "$endpoint_ids" && "$endpoint_ids" != "None" ]]; then
-                for endpoint_id in $endpoint_ids; do
-                  aws ec2 delete-vpc-endpoints --vpc-endpoint-ids "$endpoint_id"
-                done
-                for attempt in {1..120}; do
-                  remaining="$(aws ec2 describe-vpc-endpoints \
-                    --filters "Name=vpc-id,Values=${vpc_id}" "Name=service-name,Values=com.amazonaws.${AWS_REGION}.${service}" \
-                    --query 'VpcEndpoints[?State!=`deleted`].VpcEndpointId' --output text)"
-                  [[ -z "$remaining" || "$remaining" == "None" ]] && break
-                  sleep 5
-                done
-                if [[ -n "$remaining" && "$remaining" != "None" ]]; then
-                  echo "ECR endpoint deletion did not complete: $remaining" >&2
-                  exit 1
-                fi
-              fi
-            done
           fi
+      - name: Validate Terraform configuration
+        run: |
+          terraform fmt -check -recursive
+          terraform -chdir=infra/foundation validate
       - name: Terraform plan
+        id: plan
         working-directory: infra/foundation
         env:
           TF_VAR_aws_region: ${{ vars.AWS_REGION }}
@@ -129,7 +125,16 @@ jobs:
           TF_VAR_github_repository: ${{ github.repository_owner }}@${{ github.repository_owner_id }}/${{ github.event.repository.name }}@${{ github.repository_id }}
           TF_VAR_budget_limit_usd: ${{ vars.BUDGET_LIMIT_USD }}
           TF_VAR_budget_alert_email: ${{ vars.BUDGET_ALERT_EMAIL }}
-        run: terraform plan -input=false -out tfplan
+        run: |
+          if terraform plan -input=false -out=tfplan -detailed-exitcode; then
+            echo "has_changes=false" >> "$GITHUB_OUTPUT"
+          else
+            status=$?
+            if [[ "$status" != 2 ]]; then
+              exit "$status"
+            fi
+            echo "has_changes=true" >> "$GITHUB_OUTPUT"
+          fi
       - uses: actions/upload-artifact@v4
         with:
           name: foundation-plan-${{ github.run_id }}
@@ -138,6 +143,7 @@ jobs:
 
   apply:
     needs: plan
+    if: ${{ needs.plan.outputs.has_changes == 'true' }}
     runs-on: ubuntu-latest
     environment: foundation-apply
     steps:

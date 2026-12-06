@@ -19,7 +19,7 @@ jobs:
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v4
-      - run: node --test .github/scripts/destroy-safety.test.js
+      - run: node --test .github/scripts/destroy-safety.test.js .github/scripts/create-infra.test.js
 
   plan:
     runs-on: ubuntu-latest

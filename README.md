@@ -63,24 +63,21 @@ path.
 2. Configure `AWS_BOOTSTRAP_ROLE_ARN` for the protected `bootstrap` and
    `foundation-apply` environments. This role must already trust this
    repository through GitHub OIDC and have permission to create the foundation.
-3. Run **Apply persistent foundation** from GitHub Actions. It creates or
-   secures the state bucket, plans the foundation, and applies only the
-   reviewed plan after `foundation-apply` approval.
-4. Store the foundation state bucket name in `FOUNDATION_STATE_BUCKET`.
-5. Review the Terraform plan for the ephemeral session.
-6. Run **EKS session pipeline** with a lowercase session ID. It launches a
-   private ephemeral runner for each privileged phase, creates the reviewed
-   plan, applies it after approval, warms the model, and verifies the session.
-7. Run **Destroy infrastructure** with `DESTROY-INFRA` when finished.
-8. Run **Check EKS session leaks** if teardown reports an error.
+3. Store the desired foundation state bucket name in `FOUNDATION_STATE_BUCKET`.
+4. Run **Create infrastructure** from GitHub Actions, optionally specifying a
+   lowercase session ID and model name. It first plans and applies the
+   foundation after `foundation-apply` approval if changes are needed, then runs
+   the session plan, apply, warm-up, and verification jobs with their existing
+   approvals.
+5. Run **Destroy infrastructure** with `DESTROY-INFRA` when finished.
+6. Run **Check EKS session leaks** if teardown reports an error.
 
-Run **EKS session pipeline** manually when infrastructure is needed. It runs
-ordered plan, apply, warm-up, and verification jobs, then leaves the session
-running. **Destroy infrastructure** discovers validated session states,
-destroys their session resources, cleans up the private runner, and pauses the
-foundation NAT gateway and SSM interface endpoints. It retains the foundation
-VPC, S3 buckets, Terraform state, ECR repository, and IAM roles. Configure
-required reviewers on `apply`, `destroy`, and `foundation-apply`.
+The create workflow leaves the session running and launches a private ephemeral
+runner for each privileged session phase. **Destroy infrastructure** discovers
+validated session states, destroys their resources, cleans up the private runner,
+and pauses the foundation NAT gateway and SSM interface endpoints. It retains
+the foundation VPC, S3 buckets, Terraform state, ECR repository, and IAM roles.
+Configure required reviewers on `apply`, `destroy`, and `foundation-apply`.
 
 The workflow stops if it finds an orphaned, unsupported, or ambiguous nonempty
 session state; review and resolve that state before retrying. It skips the
@@ -88,11 +85,13 @@ private runner when no sessions need destruction and refuses to pause
 networking while a cluster or instance remains in the foundation VPC. The
 foundation plan is restricted to the approved network deletions.
 
-Before starting another session, run **Apply persistent foundation** to restore
-networking. The older **Destroy EKS session** workflow remains available for
-an individual session and does not pause foundation networking. Session expiry
-is currently a tag, not an automatic destroy: the eight-hour limit requires
-manual teardown until independent expiry enforcement is implemented.
+**Create infrastructure** restores foundation networking before starting a
+session. The standalone **Apply persistent foundation**, **EKS session
+pipeline**, and **Destroy EKS session** workflows remain available; the session
+pipeline alone does not restore networking, and individual session destruction
+does not pause it. Session expiry is currently a tag, not an automatic destroy:
+the eight-hour limit requires manual teardown until independent expiry
+enforcement is implemented.
 
 ## Local checks
 
