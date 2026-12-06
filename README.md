@@ -14,6 +14,8 @@ foundation run. Configure these GitHub repository or environment variables:
 - `PROJECT_NAME`
 - `FOUNDATION_STATE_BUCKET`
 - `AWS_PLAN_ROLE_ARN`
+- `AWS_SESSION_PLAN_ROLE_ARN` (foundation output `github_session_plan_role_arn`;
+  for initial setup, `arn:aws:iam::<account-id>:role/<project-name>-github-session-plan`)
 - `AWS_APPLY_ROLE_ARN`
 - `AWS_DESTROY_ROLE_ARN`
 - `AWS_BOOTSTRAP_ROLE_ARN` (pre-existing GitHub OIDC role used only to bootstrap the foundation)
@@ -41,6 +43,9 @@ must contain an nginx `htpasswd` line, for example generated with
 `htpasswd -nbB operator '<password>'`.
 Configure an unreviewed `runner-reaper` environment so the scheduled cleanup
 workflow can assume `AWS_RUNNER_ROLE_ARN` without manual approval.
+The session plan runs in the protected `apply` environment using a separate
+read-only role. It can read Kubernetes Secrets only in the Helm release
+namespaces and write only session Terraform lock files.
 
 The GitHub repository value passed to `infra\foundation` must match the
 repository-ID subject used by the OIDC trust policy:
@@ -63,24 +68,40 @@ path.
 2. Configure `AWS_BOOTSTRAP_ROLE_ARN` for the protected `bootstrap` and
    `foundation-apply` environments. This role must already trust this
    repository through GitHub OIDC and have permission to create the foundation.
-3. Run **Apply persistent foundation** from GitHub Actions. It creates or
-   secures the state bucket, plans the foundation, and applies only the
-   reviewed plan after `foundation-apply` approval.
-4. Store the foundation state bucket name in `FOUNDATION_STATE_BUCKET`.
-5. Review the Terraform plan for the ephemeral session.
-6. Run **EKS session pipeline** with a lowercase session ID. It launches a
-   private ephemeral runner for each privileged phase, creates the reviewed
-   plan, applies it after approval, warms the model, and verifies the session.
-7. Run **Destroy infrastructure** with `DESTROY-INFRA` when finished.
-8. Run **Check EKS session leaks** if teardown reports an error.
+3. Store the desired foundation state bucket name in `FOUNDATION_STATE_BUCKET`.
+4. Run **Create infrastructure** from GitHub Actions, optionally specifying a
+   lowercase session ID and model name. It first plans and applies the
+   foundation after `foundation-apply` approval if changes are needed, then runs
+   the session plan, apply, warm-up, and verification jobs with their existing
+   approvals.
+5. Run **Destroy infrastructure** with `DESTROY-INFRA` when finished.
+6. Run **Check EKS session leaks** if teardown reports an error.
 
-Run **EKS session pipeline** manually when infrastructure is needed. It runs
-ordered plan, apply, warm-up, and verification jobs, then leaves the session
-running. **Destroy infrastructure** discovers validated session states,
-destroys their session resources, cleans up the private runner, and pauses the
-foundation NAT gateway and SSM interface endpoints. It retains the foundation
-VPC, S3 buckets, Terraform state, ECR repository, and IAM roles. Configure
-required reviewers on `apply`, `destroy`, and `foundation-apply`.
+The create workflow leaves the session running and launches a private ephemeral
+runner for each privileged session phase. **Destroy infrastructure** discovers
+validated session states, destroys their resources, cleans up the private runner,
+and pauses the foundation NAT gateway and SSM interface endpoints. It retains
+the foundation VPC, S3 buckets, Terraform state, ECR repository, and IAM roles.
+Configure required reviewers on `apply`, `destroy`, and `foundation-apply`.
+
+The foundation provides a dedicated security group on the private SSM endpoint.
+Each session allows only its EKS node security group to reach it over HTTPS and
+removes that rule when the session is destroyed. Karpenter uses the
+Terraform-managed node instance profile and an EKS node access entry. Its
+controller can list instance profiles account-wide and clean up only profiles
+whose names and paths match those Karpenter generates for this session.
+
+Warm-up requests one model replica through Argo CD and waits for the current
+application configuration to be synced and healthy, with both the model and
+gateway deployments ready. Verification publishes `SessionVerified` only when
+those checks pass; it does not exercise an inference request.
+
+The session uses one `t3.medium` system node and one Karpenter controller
+replica. Karpenter's CRDs are managed by a separate Helm release so they can be
+upgraded with the controller. Existing clusters that installed CRDs through an
+older controller chart need the
+[Karpenter CRD ownership migration](https://karpenter.sh/v1.9/troubleshooting/#helm-error-when-installing-the-karpenter-crd-chart)
+before applying this change.
 
 The workflow stops if it finds an orphaned, unsupported, or ambiguous nonempty
 session state; review and resolve that state before retrying. It skips the
@@ -88,11 +109,13 @@ private runner when no sessions need destruction and refuses to pause
 networking while a cluster or instance remains in the foundation VPC. The
 foundation plan is restricted to the approved network deletions.
 
-Before starting another session, run **Apply persistent foundation** to restore
-networking. The older **Destroy EKS session** workflow remains available for
-an individual session and does not pause foundation networking. Session expiry
-is currently a tag, not an automatic destroy: the eight-hour limit requires
-manual teardown until independent expiry enforcement is implemented.
+**Create infrastructure** restores foundation networking before starting a
+session. The standalone **Apply persistent foundation**, **EKS session
+pipeline**, and **Destroy EKS session** workflows remain available; the session
+pipeline alone does not restore networking, and individual session destruction
+does not pause it. Session expiry is currently a tag, not an automatic destroy:
+the eight-hour limit requires manual teardown until independent expiry
+enforcement is implemented.
 
 ## Local checks
 

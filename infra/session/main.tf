@@ -141,6 +141,37 @@ resource "aws_eks_access_entry" "destroy" {
   type          = "STANDARD"
 }
 
+resource "aws_eks_access_entry" "session_plan" {
+  cluster_name  = aws_eks_cluster.session.name
+  principal_arn = data.terraform_remote_state.foundation.outputs.github_session_plan_role_arn
+  type          = "STANDARD"
+}
+
+resource "aws_eks_access_entry" "karpenter" {
+  cluster_name  = aws_eks_cluster.session.name
+  principal_arn = aws_iam_role.karpenter.arn
+  type          = "EC2_LINUX"
+}
+
+resource "aws_vpc_security_group_ingress_rule" "session_ssm" {
+  security_group_id            = data.terraform_remote_state.foundation.outputs.session_ssm_security_group_id
+  referenced_security_group_id = aws_eks_cluster.session.vpc_config[0].cluster_security_group_id
+  ip_protocol                  = "tcp"
+  from_port                    = 443
+  to_port                      = 443
+}
+
+resource "aws_eks_access_policy_association" "session_plan_secrets" {
+  cluster_name  = aws_eks_cluster.session.name
+  principal_arn = data.terraform_remote_state.foundation.outputs.github_session_plan_role_arn
+  policy_arn    = "arn:aws:eks::aws:cluster-access-policy/AmazonEKSSecretReaderPolicy"
+  access_scope {
+    type       = "namespace"
+    namespaces = ["argocd", "karpenter", "kube-system"]
+  }
+  depends_on = [aws_eks_access_entry.session_plan]
+}
+
 resource "aws_eks_access_policy_association" "github_admin" {
   cluster_name  = aws_eks_cluster.session.name
   principal_arn = data.terraform_remote_state.foundation.outputs.github_apply_role_arn
@@ -166,7 +197,8 @@ resource "time_sleep" "eks_access_propagation" {
 
   depends_on = [
     aws_eks_access_policy_association.github_admin,
-    aws_eks_access_policy_association.destroy_admin
+    aws_eks_access_policy_association.destroy_admin,
+    aws_eks_access_policy_association.session_plan_secrets
   ]
 }
 
@@ -175,7 +207,7 @@ resource "aws_eks_node_group" "system" {
   node_group_name = "system"
   node_role_arn   = aws_iam_role.system_nodes.arn
   subnet_ids      = data.terraform_remote_state.foundation.outputs.private_subnet_ids
-  instance_types  = ["t3.small"]
+  instance_types  = ["t3.medium"]
   capacity_type   = "ON_DEMAND"
   scaling_config {
     desired_size = 1
@@ -273,18 +305,31 @@ resource "helm_release" "load_balancer_controller" {
   ]
 }
 
+resource "helm_release" "karpenter_crds" {
+  name             = "karpenter-crd"
+  namespace        = "karpenter"
+  create_namespace = true
+  repository       = "oci://public.ecr.aws/karpenter"
+  chart            = "karpenter-crd"
+  version          = "1.9.4"
+
+  depends_on = [time_sleep.eks_access_propagation]
+}
+
 resource "helm_release" "karpenter" {
   name              = "karpenter"
   namespace         = "karpenter"
   create_namespace  = true
   repository        = "oci://public.ecr.aws/karpenter"
   chart             = "karpenter"
-  version           = "1.1.1"
+  version           = "1.9.4"
   wait              = true
+  skip_crds         = true
   timeout           = 900
   dependency_update = true
 
   values = [yamlencode({
+    replicas = 1
     serviceAccount = {
       annotations = {
         "eks.amazonaws.com/role-arn" = aws_iam_role.karpenter_controller.arn
@@ -304,7 +349,8 @@ resource "helm_release" "karpenter" {
 
   depends_on = [
     time_sleep.eks_access_propagation,
-    aws_eks_node_group.system
+    aws_eks_node_group.system,
+    helm_release.karpenter_crds
   ]
 }
 
@@ -409,6 +455,23 @@ resource "aws_iam_role_policy" "karpenter" {
         Effect   = "Allow"
         Action   = ["iam:PassRole"]
         Resource = aws_iam_role.karpenter.arn
+      },
+      {
+        Effect   = "Allow"
+        Action   = ["iam:ListInstanceProfiles"]
+        Resource = "*"
+      },
+      {
+        Effect = "Allow"
+        Action = [
+          "iam:GetInstanceProfile",
+          "iam:DeleteInstanceProfile",
+          "iam:RemoveRoleFromInstanceProfile"
+        ]
+        Resource = [
+          "arn:aws:iam::${data.aws_caller_identity.current.account_id}:instance-profile/${aws_eks_cluster.session.name}_*",
+          "arn:aws:iam::${data.aws_caller_identity.current.account_id}:instance-profile/karpenter/${var.aws_region}/${aws_eks_cluster.session.name}/*/${aws_eks_cluster.session.name}_*"
+        ]
       }
     ]
   })

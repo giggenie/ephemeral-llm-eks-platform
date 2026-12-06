@@ -10,6 +10,10 @@ output "runner_security_group_id" {
   value = aws_security_group.runner.id
 }
 
+output "session_ssm_security_group_id" {
+  value = aws_security_group.session_ssm.id
+}
+
 output "public_subnet_ids" {
   value = aws_subnet.public[*].id
 }
@@ -52,6 +56,10 @@ output "ecr_repository_url" {
 
 output "github_plan_role_arn" {
   value = aws_iam_role.github_terraform["plan"].arn
+}
+
+output "github_session_plan_role_arn" {
+  value = aws_iam_role.github_session_plan.arn
 }
 
 output "github_apply_role_arn" {

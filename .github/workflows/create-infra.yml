@@ -1,0 +1,37 @@
+name: Create infrastructure
+
+on:
+  workflow_dispatch:
+    inputs:
+      session_id:
+        description: "Lowercase session identifier (optional)"
+        required: false
+        type: string
+      model_name:
+        description: "Exact model identifier (optional)"
+        required: false
+        type: string
+
+permissions:
+  contents: read
+  id-token: write
+
+concurrency:
+  group: llm-session-lifecycle
+  cancel-in-progress: false
+
+jobs:
+  foundation:
+    uses: ./.github/workflows/foundation-apply.yml
+    with:
+      state_bucket: ${{ vars.FOUNDATION_STATE_BUCKET }}
+      orchestrated: true
+
+  session:
+    needs: foundation
+    uses: ./.github/workflows/session-pipeline.yml
+    with:
+      session_id: ${{ inputs.session_id }}
+      model_name: ${{ inputs.model_name }}
+      orchestrated: true
+    secrets: inherit

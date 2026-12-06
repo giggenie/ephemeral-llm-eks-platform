@@ -35,18 +35,29 @@ jobs:
         with:
           aws-region: ${{ vars.AWS_REGION }}
           role-to-assume: ${{ vars.AWS_APPLY_ROLE_ARN }}
-      - name: Install tools
-        uses: azure/setup-helm@v4
+      - uses: azure/setup-kubectl@v4
+        with:
+          version: v1.32.13
       - name: Configure cluster access
-        run: aws eks update-kubeconfig --region "${{ vars.AWS_REGION }}" --name "${{ vars.PROJECT_NAME }}-${{ inputs.session_id }}"
+        run: |
+          KUBECONFIG=$RUNNER_TEMP/kubeconfig
+          aws eks update-kubeconfig --region "${{ vars.AWS_REGION }}" --name "${{ vars.PROJECT_NAME }}-${{ inputs.session_id }}" --kubeconfig "$KUBECONFIG"
+          echo "KUBECONFIG=$KUBECONFIG" >> "$GITHUB_ENV"
       - name: Wait for Argo CD
         run: kubectl -n argocd rollout status deployment/argocd-server --timeout=10m
-      - name: Apply Argo application
-        run: kubectl apply -f argocd/project.yaml -f argocd/application.yaml
-      - name: Scale model for warm-up
+      - name: Configure model replicas
         run: |
-          kubectl -n llm-session scale deployment/llm-session-llm-session-model --replicas=1
-          kubectl -n llm-session rollout status deployment/llm-session-llm-session-model --timeout=20m
+          kubectl -n argocd get application llm-session -o json | python3 -c '
+          import json, sys
+          app = json.load(sys.stdin)
+          parameters = app["spec"]["source"].get("helm", {}).get("parameters", [])
+          parameters = [p for p in parameters if p["name"] != "model.replicas"]
+          parameters.append({"name": "model.replicas", "value": "1"})
+          json.dump({"spec": {"source": {"helm": {"parameters": parameters}}}}, sys.stdout)
+          ' > "$RUNNER_TEMP/model-replicas-patch.json"
+          kubectl -n argocd patch application llm-session --type merge --patch-file "$RUNNER_TEMP/model-replicas-patch.json"
+      - name: Wait for session readiness
+        run: node .github/scripts/session-readiness.js 1200
       - name: Verify model service
         run: kubectl -n llm-session get pods,svc -o wide
 

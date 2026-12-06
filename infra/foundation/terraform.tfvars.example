@@ -1,4 +1,5 @@
 aws_region       = "us-east-1"
 project_name     = "llm-sessions"
 github_repository = "giggenie@191191779/ephemeral-llm-eks-platform@1465473915"
+foundation_state_bucket = "replace-with-your-state-bucket"
 budget_limit_usd = 100

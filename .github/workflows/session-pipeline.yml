@@ -11,13 +11,25 @@ on:
         description: "Exact model identifier"
         required: false
         type: string
+  workflow_call:
+    inputs:
+      session_id:
+        required: false
+        type: string
+      model_name:
+        required: false
+        type: string
+      orchestrated:
+        required: false
+        type: boolean
+        default: false
 
 permissions:
   contents: read
   id-token: write
 
 concurrency:
-  group: llm-session-lifecycle
+  group: ${{ inputs.orchestrated && format('llm-infra-component-{0}', github.run_id) || 'llm-session-lifecycle' }}
   cancel-in-progress: false
 
 jobs:
@@ -32,7 +44,7 @@ jobs:
   plan:
     needs: bootstrap-plan
     runs-on: [self-hosted, "${{ needs.bootstrap-plan.outputs.label }}"]
-    environment: plan
+    environment: apply
     outputs:
       session_id: ${{ steps.context.outputs.session_id }}
       model_name: ${{ steps.context.outputs.model_name }}
@@ -70,7 +82,7 @@ jobs:
       - uses: aws-actions/configure-aws-credentials@v4
         with:
           aws-region: ${{ vars.AWS_REGION }}
-          role-to-assume: ${{ vars.AWS_PLAN_ROLE_ARN }}
+          role-to-assume: ${{ vars.AWS_SESSION_PLAN_ROLE_ARN }}
       - name: Verify model artifact
         run: aws s3api head-object --bucket "${{ vars.MODEL_ARTIFACT_BUCKET }}" --key "${{ vars.MODEL_ARTIFACT_KEY }}"
       - name: Terraform init
@@ -197,24 +209,32 @@ jobs:
     environment: apply
     steps:
       - uses: actions/checkout@v4
+      - uses: azure/setup-kubectl@v4
+        with:
+          version: v1.32.13
       - uses: aws-actions/configure-aws-credentials@v4
         with:
           aws-region: ${{ vars.AWS_REGION }}
           role-to-assume: ${{ vars.AWS_APPLY_ROLE_ARN }}
       - name: Configure cluster access
-        run: aws eks update-kubeconfig --region "${{ vars.AWS_REGION }}" --name "${{ vars.PROJECT_NAME }}-${{ needs.plan.outputs.session_id }}"
+        run: |
+          KUBECONFIG=$RUNNER_TEMP/kubeconfig
+          aws eks update-kubeconfig --region "${{ vars.AWS_REGION }}" --name "${{ vars.PROJECT_NAME }}-${{ needs.plan.outputs.session_id }}" --kubeconfig "$KUBECONFIG"
+          echo "KUBECONFIG=$KUBECONFIG" >> "$GITHUB_ENV"
       - name: Wait for Argo CD
         run: kubectl -n argocd rollout status deployment/argocd-server --timeout=10m
       - name: Configure gateway authentication
         env:
           GATEWAY_HTPASSWD: ${{ secrets.GATEWAY_HTPASSWD }}
         run: |
+          set -euo pipefail
           test -n "$GATEWAY_HTPASSWD"
+          kubectl create namespace llm-session --dry-run=client -o yaml | kubectl apply -f -
           kubectl -n llm-session create secret generic llm-session-auth \
             --from-literal=htpasswd="$GATEWAY_HTPASSWD" \
             --dry-run=client -o yaml | kubectl apply -f -
-      - name: Apply Argo application
-        run: kubectl apply -f argocd/project.yaml -f argocd/application.yaml
+      - name: Apply Argo project
+        run: kubectl apply -f argocd/project.yaml
       - name: Configure model
         env:
           MODEL_NAME: ${{ needs.plan.outputs.model_name }}
@@ -238,22 +258,23 @@ jobs:
               --query 'Vpcs[0].VpcId' --output text)" \
               "Name=tag:kubernetes.io/role/internal-elb,Values=1" \
             --query 'sort_by(Subnets,&AvailabilityZone)[].SubnetId' --output json)"
-          cluster_security_group_id="$(aws ec2 describe-security-groups \
-            --filters "Name=group-name,Values=${PROJECT_NAME}-${SESSION_ID}-cluster" \
-            --query 'SecurityGroups[0].GroupId' --output text)"
+          cluster_security_group_id="$(aws eks describe-cluster \
+            --name "${PROJECT_NAME}-${SESSION_ID}" \
+            --query 'cluster.resourcesVpcConfig.clusterSecurityGroupId' --output text)"
           test "$cluster_security_group_id" != "None"
           alb_security_group_id="$(aws ec2 describe-security-groups \
             --filters "Name=group-name,Values=${PROJECT_NAME}-${SESSION_ID}-alb" \
             --query 'SecurityGroups[0].GroupId' --output text)"
           test "$alb_security_group_id" != "None"
+          kubectl create --dry-run=client -f argocd/application.yaml -o json > application.json
           MODEL_ROLE_ARN="$model_role_arn" \
           ALB_SECURITY_GROUP_ID="$alb_security_group_id" \
-          KARPENTER_ROLE_NAME="${PROJECT_NAME}-${SESSION_ID}-karpenter" \
+          KARPENTER_INSTANCE_PROFILE_NAME="${PROJECT_NAME}-${SESSION_ID}-karpenter" \
           PRIVATE_SUBNET_IDS_JSON="$private_subnet_ids_json" \
           CLUSTER_SECURITY_GROUP_ID="$cluster_security_group_id" \
           PROJECT_NAME="$PROJECT_NAME" \
           SESSION_ID="$SESSION_ID" \
-          python - <<'PY'
+          python3 - <<'PY'
           import json
           import os
           from pathlib import Path
@@ -271,6 +292,7 @@ jobs:
               "serviceAccount:",
               f"  roleArn: {scalar(os.environ['MODEL_ROLE_ARN'])}",
               "model:",
+              "  replicas: 1",
               f"  name: {scalar(os.environ['MODEL_NAME'])}",
               f"  artifactUri: {scalar('s3://' + os.environ['MODEL_ARTIFACT_BUCKET'] + '/' + os.environ['MODEL_ARTIFACT_KEY'])}",
               f"  sha256: {scalar(os.environ['MODEL_ARTIFACT_SHA256'])}",
@@ -286,23 +308,20 @@ jobs:
               "  httpsEgressCidr: \"0.0.0.0/0\"",
               "karpenter:",
               "  enabled: true",
-              f"  roleName: {scalar(os.environ['KARPENTER_ROLE_NAME'])}",
+              f"  instanceProfileName: {scalar(os.environ['KARPENTER_INSTANCE_PROFILE_NAME'])}",
               "  subnetIds:",
               *[f"    - {scalar(subnet_id)}" for subnet_id in private_subnet_ids],
               f"  securityGroupId: {scalar(os.environ['CLUSTER_SECURITY_GROUP_ID'])}",
               "  onDemandFallbackEnabled: true",
               "",
           ])
-          patch = {"spec": {"source": {"helm": {"values": values}}}}
-          Path("application-patch.json").write_text(json.dumps(patch), encoding="utf-8")
+          application = json.loads(Path("application.json").read_text(encoding="utf-8"))
+          application["spec"]["source"]["helm"]["values"] = values
+          Path("application.json").write_text(json.dumps(application), encoding="utf-8")
           PY
-          kubectl -n argocd patch application llm-session --type merge --patch-file application-patch.json
-      - name: Wait for Argo application
-        run: kubectl -n argocd wait --for=jsonpath='{.status.sync.status}'=Synced application/llm-session --timeout=20m
-      - name: Scale model for warm-up
-        run: |
-          kubectl -n llm-session scale deployment/llm-session-llm-session-model --replicas=1
-          kubectl -n llm-session rollout status deployment/llm-session-llm-session-model --timeout=20m
+          kubectl apply -f application.json
+      - name: Wait for session readiness
+        run: node .github/scripts/session-readiness.js 1200
       - name: Verify model service
         run: kubectl -n llm-session get pods,svc -o wide
 
@@ -330,17 +349,25 @@ jobs:
     runs-on: [self-hosted, "${{ needs.bootstrap-verify.outputs.label }}"]
     environment: apply
     steps:
+      - uses: actions/checkout@v4
+      - uses: azure/setup-kubectl@v4
+        with:
+          version: v1.32.13
       - uses: aws-actions/configure-aws-credentials@v4
         with:
           aws-region: ${{ vars.AWS_REGION }}
           role-to-assume: ${{ vars.AWS_APPLY_ROLE_ARN }}
       - name: Configure cluster access
-        run: aws eks update-kubeconfig --region "${{ vars.AWS_REGION }}" --name "${{ vars.PROJECT_NAME }}-${{ needs.plan.outputs.session_id }}"
+        run: |
+          KUBECONFIG=$RUNNER_TEMP/kubeconfig
+          aws eks update-kubeconfig --region "${{ vars.AWS_REGION }}" --name "${{ vars.PROJECT_NAME }}-${{ needs.plan.outputs.session_id }}" --kubeconfig "$KUBECONFIG"
+          echo "KUBECONFIG=$KUBECONFIG" >> "$GITHUB_ENV"
       - name: Verify cluster and workloads
         run: |
           kubectl get nodes
           kubectl -n argocd get applications
           kubectl -n llm-session get deployments,pods
+          node .github/scripts/session-readiness.js
       - name: Upload verification metric
         run: |
           aws cloudwatch put-metric-data \
