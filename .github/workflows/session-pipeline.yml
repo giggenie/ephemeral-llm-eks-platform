@@ -188,7 +188,8 @@ jobs:
     with:
       label: ephemeral-${{ github.run_id }}-warm
       environment: apply
-    secrets: inherit
+    secrets:
+      runner_app_private_key: ${{ secrets.RUNNER_APP_PRIVATE_KEY }}
 
   warm:
     needs: [plan, apply, bootstrap-warm]
@@ -306,7 +307,7 @@ jobs:
         run: kubectl -n llm-session get pods,svc -o wide
 
   cleanup-warm:
-    if: ${{ always() }}
+    if: ${{ always() && needs.bootstrap-warm.result == 'success' && needs.bootstrap-warm.outputs.instance_id != '' }}
     needs: [warm, bootstrap-warm]
     uses: ./.github/workflows/runner-cleanup.yml
     with:
@@ -321,7 +322,8 @@ jobs:
     with:
       label: ephemeral-${{ github.run_id }}-verify
       environment: apply
-    secrets: inherit
+    secrets:
+      runner_app_private_key: ${{ secrets.RUNNER_APP_PRIVATE_KEY }}
 
   verify:
     needs: [plan, warm, bootstrap-verify]
@@ -346,7 +348,7 @@ jobs:
             --metric-data "MetricName=SessionVerified,Value=1,Unit=Count"
 
   cleanup-verify:
-    if: ${{ always() }}
+    if: ${{ always() && needs.bootstrap-verify.result == 'success' && needs.bootstrap-verify.outputs.instance_id != '' }}
     needs: [verify, bootstrap-verify]
     uses: ./.github/workflows/runner-cleanup.yml
     with:
