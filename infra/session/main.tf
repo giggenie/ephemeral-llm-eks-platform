@@ -10,26 +10,6 @@ data "terraform_remote_state" "foundation" {
 
 data "aws_caller_identity" "current" {}
 
-resource "aws_security_group" "endpoint" {
-  name        = "${var.project_name}-${var.session_id}-endpoints"
-  description = "Session-scoped ECR interface endpoint access."
-  vpc_id      = data.terraform_remote_state.foundation.outputs.vpc_id
-
-  ingress {
-    protocol    = "tcp"
-    from_port   = 443
-    to_port     = 443
-    cidr_blocks = [data.terraform_remote_state.foundation.outputs.vpc_cidr]
-  }
-
-  egress {
-    protocol    = "-1"
-    from_port   = 0
-    to_port     = 0
-    cidr_blocks = ["0.0.0.0/0"]
-  }
-}
-
 resource "aws_security_group" "cluster" {
   name        = "${var.project_name}-${var.session_id}-cluster"
   description = "Private EKS control-plane access for the session."
@@ -75,24 +55,6 @@ resource "aws_security_group" "alb" {
     to_port     = 0
     cidr_blocks = ["0.0.0.0/0"]
   }
-}
-
-resource "aws_vpc_endpoint" "ecr_api" {
-  vpc_id              = data.terraform_remote_state.foundation.outputs.vpc_id
-  service_name        = "com.amazonaws.${var.aws_region}.ecr.api"
-  vpc_endpoint_type   = "Interface"
-  subnet_ids          = data.terraform_remote_state.foundation.outputs.private_subnet_ids
-  security_group_ids  = [aws_security_group.endpoint.id]
-  private_dns_enabled = true
-}
-
-resource "aws_vpc_endpoint" "ecr_dkr" {
-  vpc_id              = data.terraform_remote_state.foundation.outputs.vpc_id
-  service_name        = "com.amazonaws.${var.aws_region}.ecr.dkr"
-  vpc_endpoint_type   = "Interface"
-  subnet_ids          = data.terraform_remote_state.foundation.outputs.private_subnet_ids
-  security_group_ids  = [aws_security_group.endpoint.id]
-  private_dns_enabled = true
 }
 
 resource "aws_iam_role" "cluster" {
@@ -163,9 +125,7 @@ resource "aws_eks_cluster" "session" {
   }
 
   depends_on = [
-    aws_iam_role_policy_attachment.cluster,
-    aws_vpc_endpoint.ecr_api,
-    aws_vpc_endpoint.ecr_dkr
+    aws_iam_role_policy_attachment.cluster
   ]
 }
 
