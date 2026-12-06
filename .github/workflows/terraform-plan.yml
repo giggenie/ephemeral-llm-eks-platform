@@ -20,14 +20,20 @@ on:
         required: false
         type: boolean
         default: false
+      apply_reviewed_test_plan:
+        description: "Apply the reviewed saved plan for the isolated live test cluster"
+        required: false
+        type: boolean
+        default: false
 
 permissions:
+  actions: read
   contents: read
   id-token: write
 
 jobs:
   bootstrap-test-repair:
-    if: ${{ inputs.migrate_test_crds || inputs.bootstrap_test_plan_access }}
+    if: ${{ inputs.migrate_test_crds || inputs.bootstrap_test_plan_access || inputs.apply_reviewed_test_plan }}
     uses: ./.github/workflows/runner-bootstrap.yml
     with:
       label: ephemeral-${{ github.run_id }}-repair
@@ -36,7 +42,7 @@ jobs:
       runner_app_private_key: ${{ secrets.RUNNER_APP_PRIVATE_KEY }}
 
   repair-test-crds:
-    if: ${{ inputs.migrate_test_crds && !inputs.bootstrap_test_plan_access }}
+    if: ${{ inputs.migrate_test_crds && !inputs.bootstrap_test_plan_access && !inputs.apply_reviewed_test_plan }}
     needs: bootstrap-test-repair
     runs-on: [self-hosted, "${{ needs.bootstrap-test-repair.outputs.label }}"]
     environment: apply
@@ -70,7 +76,7 @@ jobs:
           done
 
   repair-test-plan-access:
-    if: ${{ inputs.bootstrap_test_plan_access && !inputs.migrate_test_crds }}
+    if: ${{ inputs.bootstrap_test_plan_access && !inputs.migrate_test_crds && !inputs.apply_reviewed_test_plan }}
     needs: bootstrap-test-repair
     runs-on: [self-hosted, "${{ needs.bootstrap-test-repair.outputs.label }}"]
     environment: apply
@@ -131,9 +137,42 @@ jobs:
             terraform import -input=false aws_eks_access_policy_association.session_plan_secrets "${cluster}#${PLAN_ROLE_ARN}#${policy}"
           fi
 
+  apply-reviewed-test-plan:
+    if: ${{ inputs.apply_reviewed_test_plan && !inputs.migrate_test_crds && !inputs.bootstrap_test_plan_access }}
+    needs: bootstrap-test-repair
+    runs-on: [self-hosted, "${{ needs.bootstrap-test-repair.outputs.label }}"]
+    environment: apply
+    steps:
+      - uses: actions/checkout@v4
+      - uses: hashicorp/setup-terraform@v3
+      - uses: actions/download-artifact@v4
+        with:
+          name: session-plan-47678627985
+          path: infra/session
+          run-id: 47678627985
+          github-token: ${{ github.token }}
+      - uses: aws-actions/configure-aws-credentials@v4
+        with:
+          aws-region: ${{ vars.AWS_REGION }}
+          role-to-assume: ${{ vars.AWS_APPLY_ROLE_ARN }}
+      - name: Apply the exact reviewed test session plan
+        working-directory: infra/session
+        env:
+          AWS_REGION: ${{ vars.AWS_REGION }}
+          STATE_BUCKET: ${{ vars.FOUNDATION_STATE_BUCKET }}
+        run: |
+          set -euo pipefail
+          test "$(sha256sum tfplan | cut -d' ' -f1)" = "c53284a46b36879d5eeb063e29d510e5dffb93a45912fe318a69bf3072d85f45"
+          test "$(aws eks describe-cluster --name llm-sessions-live-47669433224 --query 'cluster.tags.SessionId' --output text)" = "live-47669433224"
+          terraform init -input=false \
+            -backend-config="bucket=${STATE_BUCKET}" \
+            -backend-config="key=sessions/live-47669433224/terraform.tfstate" \
+            -backend-config="region=${AWS_REGION}"
+          terraform apply -auto-approve -input=false tfplan
+
   cleanup-test-repair:
     if: ${{ always() && needs.bootstrap-test-repair.result == 'success' && needs.bootstrap-test-repair.outputs.instance_id != '' }}
-    needs: [repair-test-crds, repair-test-plan-access, bootstrap-test-repair]
+    needs: [repair-test-crds, repair-test-plan-access, apply-reviewed-test-plan, bootstrap-test-repair]
     uses: ./.github/workflows/runner-cleanup.yml
     with:
       instance_id: ${{ needs.bootstrap-test-repair.outputs.instance_id }}
@@ -142,14 +181,14 @@ jobs:
     secrets: inherit
 
   destroy-safety:
-    if: ${{ !inputs.migrate_test_crds && !inputs.bootstrap_test_plan_access }}
+    if: ${{ !inputs.migrate_test_crds && !inputs.bootstrap_test_plan_access && !inputs.apply_reviewed_test_plan }}
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v4
       - run: node --test .github/scripts/destroy-safety.test.js .github/scripts/create-infra.test.js
 
   plan:
-    if: ${{ !inputs.migrate_test_crds && !inputs.bootstrap_test_plan_access }}
+    if: ${{ !inputs.migrate_test_crds && !inputs.bootstrap_test_plan_access && !inputs.apply_reviewed_test_plan }}
     runs-on: ubuntu-latest
     environment: plan
     strategy:
