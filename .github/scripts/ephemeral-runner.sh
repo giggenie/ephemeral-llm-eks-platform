@@ -43,7 +43,9 @@ printf '%s  %s\n' \
   runner.tar.gz | sha256sum -c -
 tar -xzf runner.tar.gz
 jit_config="\$(aws ssm get-parameter --region '${AWS_REGION}' --name '${parameter_name}' --with-decryption --query Parameter.Value --output text)"
-./run.sh --jitconfig "\$jit_config"
+export RUNNER_ALLOW_RUNASROOT=1
+./config.sh --jitconfig "\$jit_config"
+./run.sh
 shutdown -h now
 EOF
 
