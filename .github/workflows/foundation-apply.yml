@@ -8,16 +8,6 @@ on:
         required: true
         type: string
         default: ephemeral-llm-state-060795928170-us-east-1
-      test_plan_role_only:
-        description: "Temporarily allow only creation of the session plan role"
-        required: false
-        type: boolean
-        default: false
-      test_ssm_access_only:
-        description: "Temporarily restrict foundation apply to the SSM endpoint security group"
-        required: false
-        type: boolean
-        default: false
   workflow_call:
     inputs:
       state_bucket:
@@ -147,28 +137,6 @@ jobs:
             fi
             echo "has_changes=true" >> "$GITHUB_OUTPUT"
           fi
-      - name: Guard test role deployment
-        if: ${{ inputs.test_plan_role_only }}
-        working-directory: infra/foundation
-        run: |
-          terraform show -json tfplan | jq -e '
-            [.resource_changes[] | select(.change.actions != ["no-op"]) |
-             {address, actions: .change.actions}] | sort_by(.address) ==
-            [
-              {"address":"aws_iam_role.github_session_plan","actions":["create"]},
-              {"address":"aws_iam_role_policy.github_session_plan","actions":["create"]}
-            ]' >/dev/null
-      - name: Guard test SSM deployment
-        if: ${{ inputs.test_ssm_access_only }}
-        working-directory: infra/foundation
-        run: |
-          terraform show -json tfplan | jq -e '
-            [.resource_changes[] | select(.change.actions != ["no-op"]) |
-             {address, actions: .change.actions}] | sort_by(.address) ==
-            [
-              {"address":"aws_security_group.session_ssm","actions":["create"]},
-              {"address":"aws_vpc_endpoint.ssm[0]","actions":["update"]}
-            ]' >/dev/null
       - uses: actions/upload-artifact@v4
         with:
           name: foundation-plan-${{ github.run_id }}

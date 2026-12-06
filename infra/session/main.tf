@@ -455,6 +455,23 @@ resource "aws_iam_role_policy" "karpenter" {
         Effect   = "Allow"
         Action   = ["iam:PassRole"]
         Resource = aws_iam_role.karpenter.arn
+      },
+      {
+        Effect   = "Allow"
+        Action   = ["iam:ListInstanceProfiles"]
+        Resource = "*"
+      },
+      {
+        Effect = "Allow"
+        Action = [
+          "iam:GetInstanceProfile",
+          "iam:DeleteInstanceProfile",
+          "iam:RemoveRoleFromInstanceProfile"
+        ]
+        Resource = [
+          "arn:aws:iam::${data.aws_caller_identity.current.account_id}:instance-profile/${aws_eks_cluster.session.name}_*",
+          "arn:aws:iam::${data.aws_caller_identity.current.account_id}:instance-profile/karpenter/${var.aws_region}/${aws_eks_cluster.session.name}/*/${aws_eks_cluster.session.name}_*"
+        ]
       }
     ]
   })

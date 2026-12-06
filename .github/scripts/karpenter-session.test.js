@@ -31,3 +31,15 @@ test("session nodes have scoped SSM endpoint access and EKS authorization", () =
   assert.match(session, /principal_arn\s*=\s*aws_iam_role\.karpenter\.arn/);
   assert.match(session, /type\s*=\s*"EC2_LINUX"/);
 });
+
+test("Karpenter can clean up only session-generated instance profiles", () => {
+  const session = fs.readFileSync("infra/session/main.tf", "utf8");
+  const policy = session.match(/resource "aws_iam_role_policy" "karpenter" \{[\s\S]*?\n\}/);
+  assert.ok(policy);
+  assert.match(policy[0], /Action\s*=\s*\["iam:ListInstanceProfiles"\]\s*Resource\s*=\s*"\*"/);
+  for (const action of ["iam:GetInstanceProfile", "iam:DeleteInstanceProfile", "iam:RemoveRoleFromInstanceProfile"]) {
+    assert.ok(policy[0].includes(`"${action}"`), action);
+  }
+  assert.match(policy[0], /instance-profile\/\$\{aws_eks_cluster\.session\.name\}_\*/);
+  assert.match(policy[0], /instance-profile\/karpenter\/\$\{var\.aws_region\}\/\$\{aws_eks_cluster\.session\.name\}\/\*\/\$\{aws_eks_cluster\.session\.name\}_\*/);
+});

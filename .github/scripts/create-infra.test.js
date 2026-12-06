@@ -82,12 +82,17 @@ test("warm-up has a Python 3 interpreter on ephemeral runners", () => {
   assert.match(read("session-pipeline.yml"), /python3 - <<'PY'/);
 });
 
-test("warm-up generates an Argo application patch with the configured model", () => {
+test("warm-up applies the configured Argo application without resetting its source", () => {
   const workflow = read("session-pipeline.yml").replace(/\r\n/g, "\n");
+  assert.doesNotMatch(workflow, /kubectl apply -f argocd\/project\.yaml -f argocd\/application\.yaml/);
+  assert.match(workflow, /kubectl apply -f application\.json/);
   const embedded = workflow.match(/          python3 - <<'PY'\n([\s\S]*?)\n          PY/);
   assert.ok(embedded, "warm-up Python script not found");
   const directory = fs.mkdtempSync(path.join(os.tmpdir(), "session-patch-"));
   try {
+    fs.writeFileSync(path.join(directory, "application.json"), JSON.stringify({
+      spec: { source: { targetRevision: "main", helm: {} } },
+    }));
     const result = spawnSync("python3", ["-c", embedded[1].replace(/^ {10}/gm, "")], {
       cwd: directory,
       encoding: "utf8",
@@ -111,40 +116,15 @@ test("warm-up generates an Argo application patch with the configured model", ()
     });
     if (result.error) throw result.error;
     assert.equal(result.status, 0, result.stderr);
-    const patch = JSON.parse(fs.readFileSync(path.join(directory, "application-patch.json"), "utf8"));
-    const values = patch.spec.source.helm.values;
+    const application = JSON.parse(fs.readFileSync(path.join(directory, "application.json"), "utf8"));
+    const values = application.spec.source.helm.values;
     assert.match(values, /model:\n  replicas: 1\n/);
     assert.match(values, /name: "model \\"quoted\\""/);
     assert.match(values, /artifactUri: "s3:\/\/models\/model\.tar\.gz"/);
     assert.match(values, /instanceProfileName: "node-profile"/);
     assert.match(values, /securityGroupId: "sg-cluster"/);
     assert.match(values, /    - "subnet-a"\n    - "subnet-b"/);
-    assert.equal(patch.spec.source.targetRevision, undefined);
-    const branchResult = spawnSync("python3", ["-c", embedded[1].replace(/^ {10}/gm, "")], {
-      cwd: directory,
-      encoding: "utf8",
-      env: {
-        ...process.env,
-        PROJECT_NAME: "project",
-        SESSION_ID: "session",
-        MODEL_ROLE_ARN: "arn:example",
-        MODEL_NAME: "model",
-        MODEL_ARTIFACT_BUCKET: "models",
-        MODEL_ARTIFACT_KEY: "model.tar.gz",
-        MODEL_ARTIFACT_SHA256: "a".repeat(64),
-        INGRESS_HOSTNAME: "example.test",
-        ACM_CERTIFICATE_ARN: "arn:certificate",
-        ALB_SECURITY_GROUP_ID: "sg-alb",
-        KARPENTER_INSTANCE_PROFILE_NAME: "node-profile",
-        PRIVATE_SUBNET_IDS_JSON: '["subnet-a"]',
-        CLUSTER_SECURITY_GROUP_ID: "sg-cluster",
-        TEST_CHART_FROM_BRANCH: "true",
-        GITHUB_SHA: "a".repeat(40),
-      },
-    });
-    if (branchResult.error) throw branchResult.error;
-    assert.equal(branchResult.status, 0, branchResult.stderr);
-    assert.equal(JSON.parse(fs.readFileSync(path.join(directory, "application-patch.json"), "utf8")).spec.source.targetRevision, "a".repeat(40));
+    assert.equal(application.spec.source.targetRevision, "main");
   } finally {
     fs.rmSync(directory, { recursive: true, force: true });
   }
