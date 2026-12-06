@@ -183,6 +183,8 @@ resource "aws_eks_access_policy_association" "github_admin" {
   access_scope {
     type = "cluster"
   }
+
+  depends_on = [aws_eks_access_entry.github]
 }
 
 resource "aws_eks_node_group" "system" {
@@ -241,7 +243,10 @@ resource "helm_release" "argocd" {
     }
   })]
 
-  depends_on = [aws_eks_node_group.system]
+  depends_on = [
+    aws_eks_access_policy_association.github_admin,
+    aws_eks_node_group.system
+  ]
 }
 
 resource "helm_release" "load_balancer_controller" {
@@ -279,7 +284,10 @@ resource "helm_release" "load_balancer_controller" {
     }
   })]
 
-  depends_on = [aws_eks_addon.coredns]
+  depends_on = [
+    aws_eks_access_policy_association.github_admin,
+    aws_eks_addon.coredns
+  ]
 }
 
 resource "helm_release" "karpenter" {
@@ -311,7 +319,10 @@ resource "helm_release" "karpenter" {
     value = aws_sqs_queue.karpenter.name
   }
 
-  depends_on = [aws_eks_node_group.system]
+  depends_on = [
+    aws_eks_access_policy_association.github_admin,
+    aws_eks_node_group.system
+  ]
 }
 
 resource "aws_sqs_queue" "karpenter" {
