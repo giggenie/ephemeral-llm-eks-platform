@@ -54,15 +54,22 @@ jobs:
           LABEL: ${{ inputs.label }}
         run: |
           set -euo pipefail
-          jq -n --arg name "$LABEL" --arg labels "$LABEL" \
-            '{name:$name, labels:[$labels], work_folder:"_work"}' |
-            curl --fail --silent --show-error \
+          request="$(jq -n --arg name "$LABEL" --arg labels "$LABEL" \
+            '{name:$name, labels:[$labels], work_folder:"_work"}')"
+          response="$(curl --silent --show-error --write-out $'\n%{http_code}' \
               -X POST \
               -H "Authorization: Bearer ${GH_TOKEN}" \
               -H "Accept: application/vnd.github+json" \
+              -H "Content-Type: application/json" \
               "https://api.github.com/repos/${GITHUB_REPOSITORY}/actions/runners/generate-jitconfig" \
-              --data-binary @- |
-            jq -er '.encoded_jit_config' > jit-config
+              --data-binary "$request")"
+          status="${response##*$'\n'}"
+          body="${response%$'\n'*}"
+          if [[ "$status" != 2* ]]; then
+            printf 'GitHub JIT runner request failed (HTTP %s): %s\n' "$status" "$body" >&2
+            exit 1
+          fi
+          jq -er '.encoded_jit_config' <<<"$body" > jit-config
           echo "jit_config=$(cat jit-config)" >> "$GITHUB_OUTPUT"
       - name: Launch runner
         id: launch
