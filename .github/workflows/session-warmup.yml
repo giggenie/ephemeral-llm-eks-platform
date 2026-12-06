@@ -35,10 +35,14 @@ jobs:
         with:
           aws-region: ${{ vars.AWS_REGION }}
           role-to-assume: ${{ vars.AWS_APPLY_ROLE_ARN }}
-      - name: Install tools
-        uses: azure/setup-helm@v4
+      - uses: azure/setup-kubectl@v4
+        with:
+          version: v1.32.13
       - name: Configure cluster access
-        run: aws eks update-kubeconfig --region "${{ vars.AWS_REGION }}" --name "${{ vars.PROJECT_NAME }}-${{ inputs.session_id }}"
+        run: |
+          KUBECONFIG=$RUNNER_TEMP/kubeconfig
+          aws eks update-kubeconfig --region "${{ vars.AWS_REGION }}" --name "${{ vars.PROJECT_NAME }}-${{ inputs.session_id }}" --kubeconfig "$KUBECONFIG"
+          echo "KUBECONFIG=$KUBECONFIG" >> "$GITHUB_ENV"
       - name: Wait for Argo CD
         run: kubectl -n argocd rollout status deployment/argocd-server --timeout=10m
       - name: Apply Argo application

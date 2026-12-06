@@ -217,7 +217,10 @@ jobs:
           aws-region: ${{ vars.AWS_REGION }}
           role-to-assume: ${{ vars.AWS_APPLY_ROLE_ARN }}
       - name: Configure cluster access
-        run: aws eks update-kubeconfig --region "${{ vars.AWS_REGION }}" --name "${{ vars.PROJECT_NAME }}-${{ needs.plan.outputs.session_id }}"
+        run: |
+          KUBECONFIG=$RUNNER_TEMP/kubeconfig
+          aws eks update-kubeconfig --region "${{ vars.AWS_REGION }}" --name "${{ vars.PROJECT_NAME }}-${{ needs.plan.outputs.session_id }}" --kubeconfig "$KUBECONFIG"
+          echo "KUBECONFIG=$KUBECONFIG" >> "$GITHUB_ENV"
       - name: Wait for Argo CD
         run: kubectl -n argocd rollout status deployment/argocd-server --timeout=10m
       - name: Configure gateway authentication
@@ -353,7 +356,10 @@ jobs:
           aws-region: ${{ vars.AWS_REGION }}
           role-to-assume: ${{ vars.AWS_APPLY_ROLE_ARN }}
       - name: Configure cluster access
-        run: aws eks update-kubeconfig --region "${{ vars.AWS_REGION }}" --name "${{ vars.PROJECT_NAME }}-${{ needs.plan.outputs.session_id }}"
+        run: |
+          KUBECONFIG=$RUNNER_TEMP/kubeconfig
+          aws eks update-kubeconfig --region "${{ vars.AWS_REGION }}" --name "${{ vars.PROJECT_NAME }}-${{ needs.plan.outputs.session_id }}" --kubeconfig "$KUBECONFIG"
+          echo "KUBECONFIG=$KUBECONFIG" >> "$GITHUB_ENV"
       - name: Verify cluster and workloads
         run: |
           kubectl get nodes

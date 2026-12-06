@@ -47,7 +47,8 @@ jobs:
           set -euo pipefail
           cluster="llm-sessions-live-47669433224"
           test "$(aws eks describe-cluster --name "$cluster" --query 'cluster.tags.SessionId' --output text)" = "live-47669433224"
-          aws eks update-kubeconfig --region "${{ vars.AWS_REGION }}" --name "$cluster"
+          export KUBECONFIG="$RUNNER_TEMP/kubeconfig"
+          aws eks update-kubeconfig --region "${{ vars.AWS_REGION }}" --name "$cluster" --kubeconfig "$KUBECONFIG"
           test "$(kubectl get nodepools,nodeclaims,ec2nodeclasses -o json | jq '.items | length')" = 0
           for crd in ec2nodeclasses.karpenter.k8s.aws nodepools.karpenter.sh nodeclaims.karpenter.sh; do
             kubectl get crd "$crd" -o json | jq -e \

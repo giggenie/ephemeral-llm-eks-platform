@@ -38,6 +38,19 @@ test("foundation planning validates configuration without deleting session endpo
   assert.match(workflow, /if: \$\{\{ needs\.plan\.outputs\.has_changes == 'true' \}\}/);
 });
 
+test("session jobs share an explicit kubeconfig between AWS and kubectl", () => {
+  for (const [file, count] of [
+    ["session-pipeline.yml", 2],
+    ["session-warmup.yml", 1],
+    ["session-verify.yml", 1],
+  ]) {
+    const workflow = read(file);
+    assert.equal((workflow.match(/KUBECONFIG=\$RUNNER_TEMP\/kubeconfig/g) || []).length, count, file);
+    assert.equal((workflow.match(/--kubeconfig "\$KUBECONFIG"/g) || []).length, count, file);
+    assert.equal((workflow.match(/echo "KUBECONFIG=\$KUBECONFIG" >> "\$GITHUB_ENV"/g) || []).length, count, file);
+  }
+});
+
 test("foundation plan applies only for changes and propagates errors", () => {
   const workflow = read("foundation-apply.yml").replace(/\r\n/g, "\n");
   const script = workflow.match(/          if terraform plan -input=false -out=tfplan -detailed-exitcode; then\n[\s\S]*?\n          fi/);
