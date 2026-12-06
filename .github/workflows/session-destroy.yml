@@ -26,7 +26,8 @@ jobs:
     with:
       label: ephemeral-${{ github.run_id }}-destroy
       environment: destroy
-    secrets: inherit
+    secrets:
+      runner_app_private_key: ${{ secrets.RUNNER_APP_PRIVATE_KEY }}
 
   destroy:
     needs: bootstrap
@@ -79,7 +80,7 @@ jobs:
           echo "No tagged session resources remain."
 
   cleanup:
-    if: ${{ always() }}
+    if: ${{ always() && needs.bootstrap.result == 'success' && needs.bootstrap.outputs.instance_id != '' }}
     needs: [destroy, bootstrap]
     uses: ./.github/workflows/runner-cleanup.yml
     with:

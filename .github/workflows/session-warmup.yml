@@ -22,7 +22,8 @@ jobs:
     with:
       label: ephemeral-${{ github.run_id }}-warm
       environment: apply
-    secrets: inherit
+    secrets:
+      runner_app_private_key: ${{ secrets.RUNNER_APP_PRIVATE_KEY }}
 
   warm:
     needs: bootstrap
@@ -50,7 +51,7 @@ jobs:
         run: kubectl -n llm-session get pods,svc -o wide
 
   cleanup:
-    if: ${{ always() }}
+    if: ${{ always() && needs.bootstrap.result == 'success' && needs.bootstrap.outputs.instance_id != '' }}
     needs: [warm, bootstrap]
     uses: ./.github/workflows/runner-cleanup.yml
     with:
