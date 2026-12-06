@@ -21,6 +21,7 @@ spec:
       serviceAccountName: {{ include "llm-session.fullname" . }}
       securityContext:
         runAsNonRoot: true
+        fsGroup: 101
         seccompProfile:
           type: RuntimeDefault
       containers:
@@ -31,6 +32,8 @@ spec:
             - name: http
               containerPort: {{ .Values.gateway.servicePort }}
           volumeMounts:
+            - name: nginx-tmp
+              mountPath: /tmp
             - name: nginx-config
               mountPath: /etc/nginx/conf.d/default.conf
               subPath: default.conf
@@ -50,6 +53,8 @@ spec:
             capabilities:
               drop: ["ALL"]
       volumes:
+        - name: nginx-tmp
+          emptyDir: {}
         - name: nginx-config
           configMap:
             name: {{ include "llm-session.fullname" . }}-gateway

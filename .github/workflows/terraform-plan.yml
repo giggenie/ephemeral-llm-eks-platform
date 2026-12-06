@@ -195,6 +195,14 @@ jobs:
           set -euo pipefail
           cluster="llm-sessions-live-47669433224"
           test "$(aws eks describe-cluster --name "$cluster" --query 'cluster.tags.SessionId' --output text)" = "live-47669433224"
+          version="$(aws eks describe-cluster --name "$cluster" --query 'cluster.version' --output text)"
+          echo "Cluster Kubernetes version: $version"
+          for ami in amazon-linux-2-gpu amazon-linux-2023/x86_64/nvidia; do
+            parameter="/aws/service/eks/optimized-ami/${version}/${ami}/recommended/image_id"
+            if ! aws ssm get-parameter --name "$parameter" --query 'Parameter.Value' --output text; then
+              echo "AMI parameter unavailable: $parameter"
+            fi
+          done
           export KUBECONFIG="$RUNNER_TEMP/kubeconfig"
           aws eks update-kubeconfig --region "$AWS_REGION" --name "$cluster" --kubeconfig "$KUBECONFIG"
           kubectl -n argocd get application llm-session -o json | jq '{generation:.metadata.generation, sync:.status.sync, health:.status.health, conditions:.status.conditions}'
@@ -220,7 +228,8 @@ jobs:
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v4
-      - run: node --test .github/scripts/destroy-safety.test.js .github/scripts/create-infra.test.js
+      - uses: azure/setup-helm@v4
+      - run: node --test .github/scripts/*.test.js
 
   plan:
     if: ${{ !inputs.migrate_test_crds && !inputs.bootstrap_test_plan_access && !inputs.apply_reviewed_test_plan && !inputs.diagnose_test_session }}

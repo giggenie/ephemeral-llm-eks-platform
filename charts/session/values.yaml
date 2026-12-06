@@ -28,7 +28,7 @@ model:
 
 gateway:
   replicas: 1
-  image: nginx:1.27-alpine
+  image: nginxinc/nginx-unprivileged:1.27-alpine
   servicePort: 8080
   authSecretName: llm-session-auth
   authEnabled: true
