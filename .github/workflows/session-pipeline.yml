@@ -16,6 +16,11 @@ on:
         required: false
         type: boolean
         default: false
+      test_plan_only:
+        description: "Temporarily stop after reviewing the live test session plan"
+        required: false
+        type: boolean
+        default: false
   workflow_call:
     inputs:
       session_id:
@@ -111,10 +116,13 @@ jobs:
           TF_VAR_model_artifact_key: ${{ vars.MODEL_ARTIFACT_KEY }}
           TF_VAR_model_artifact_sha256: ${{ vars.MODEL_ARTIFACT_SHA256 }}
           TEST_REPAIR_NODE_GROUP: ${{ inputs.test_repair_node_group }}
+          TEST_PLAN_ONLY: ${{ inputs.test_plan_only }}
         run: |
-          if [[ "$TEST_REPAIR_NODE_GROUP" == "true" ]]; then
+          if [[ "$TEST_REPAIR_NODE_GROUP" == "true" || "$TEST_PLAN_ONLY" == "true" ]]; then
             test "$TF_VAR_session_id" = "live-47669433224"
             test "$TF_VAR_project_name" = "llm-sessions"
+          fi
+          if [[ "$TEST_REPAIR_NODE_GROUP" == "true" ]]; then
             terraform plan -input=false -out=tfplan -target=aws_eks_node_group.system
           else
             terraform plan -input=false -out=tfplan
@@ -145,6 +153,7 @@ jobs:
     secrets: inherit
 
   bootstrap-apply:
+    if: ${{ !inputs.test_plan_only }}
     needs: [plan, cleanup-plan]
     uses: ./.github/workflows/runner-bootstrap.yml
     with:
