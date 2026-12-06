@@ -109,6 +109,12 @@ resource "aws_route_table" "private" {
   vpc_id = aws_vpc.main.id
 }
 
+resource "aws_route_table_association" "private" {
+  count          = 2
+  route_table_id = aws_route_table.private.id
+  subnet_id      = aws_subnet.private[count.index].id
+}
+
 resource "aws_eip" "nat" {
   domain = "vpc"
 }
