@@ -27,7 +27,12 @@ case "${1:-}" in
 #!/bin/bash
 set -euo pipefail
 exec > >(tee -a /var/log/ephemeral-runner.log | logger -t ephemeral-runner -s 2>/dev/console) 2>&1
-dnf install -y awscli curl git jq tar gzip
+for command in aws curl git jq tar gzip; do
+  command -v "$command" >/dev/null || {
+    echo "Required command is missing: $command" >&2
+    exit 1
+  }
+done
 mkdir -p /opt/actions-runner
 cd /opt/actions-runner
 curl --fail --silent --show-error --location \
