@@ -229,11 +229,28 @@ jobs:
             --filters "Name=tag:Project,Values=${PROJECT_NAME}" "Name=tag:Lifecycle,Values=persistent" \
             --query 'Vpcs[0].CidrBlock' --output text)"
           test "$VPC_CIDR" != "None"
+          private_subnet_ids_json="$(aws ec2 describe-subnets \
+            --filters "Name=vpc-id,Values=$(aws ec2 describe-vpcs \
+              --filters "Name=tag:Project,Values=${PROJECT_NAME}" "Name=tag:Lifecycle,Values=persistent" \
+              --query 'Vpcs[0].VpcId' --output text)" \
+              "Name=tag:kubernetes.io/role/internal-elb,Values=1" \
+            --query 'sort_by(Subnets,&AvailabilityZone)[].SubnetId' --output json)"
+          cluster_security_group_id="$(aws ec2 describe-security-groups \
+            --filters "Name=group-name,Values=${PROJECT_NAME}-${SESSION_ID}-cluster" \
+            --query 'SecurityGroups[0].GroupId' --output text)"
+          test "$cluster_security_group_id" != "None"
           alb_security_group_id="$(aws ec2 describe-security-groups \
             --filters "Name=group-name,Values=${PROJECT_NAME}-${SESSION_ID}-alb" \
             --query 'SecurityGroups[0].GroupId' --output text)"
           test "$alb_security_group_id" != "None"
-          MODEL_ROLE_ARN="$model_role_arn" ALB_SECURITY_GROUP_ID="$alb_security_group_id" python - <<'PY'
+          MODEL_ROLE_ARN="$model_role_arn" \
+          ALB_SECURITY_GROUP_ID="$alb_security_group_id" \
+          KARPENTER_ROLE_NAME="${PROJECT_NAME}-${SESSION_ID}-karpenter" \
+          PRIVATE_SUBNET_IDS_JSON="$private_subnet_ids_json" \
+          CLUSTER_SECURITY_GROUP_ID="$cluster_security_group_id" \
+          PROJECT_NAME="$PROJECT_NAME" \
+          SESSION_ID="$SESSION_ID" \
+          python - <<'PY'
           import json
           import os
           from pathlib import Path
@@ -242,9 +259,12 @@ jobs:
               return json.dumps(value)
 
           vpc_cidr = os.environ.get("VPC_CIDR", "10.40.0.0/16")
+          private_subnet_ids = json.loads(os.environ["PRIVATE_SUBNET_IDS_JSON"])
           values = "\n".join([
               "session:",
               "  namespace: llm-session",
+              f"  projectName: {scalar(os.environ['PROJECT_NAME'])}",
+              f"  id: {scalar(os.environ['SESSION_ID'])}",
               "serviceAccount:",
               f"  roleArn: {scalar(os.environ['MODEL_ROLE_ARN'])}",
               "model:",
@@ -261,6 +281,13 @@ jobs:
               "networkPolicy:",
               f"  vpcCidr: {scalar(vpc_cidr)}",
               "  httpsEgressCidr: \"0.0.0.0/0\"",
+              "karpenter:",
+              "  enabled: true",
+              f"  roleName: {scalar(os.environ['KARPENTER_ROLE_NAME'])}",
+              "  subnetIds:",
+              *[f"    - {scalar(subnet_id)}" for subnet_id in private_subnet_ids],
+              f"  securityGroupId: {scalar(os.environ['CLUSTER_SECURITY_GROUP_ID'])}",
+              "  onDemandFallbackEnabled: true",
               "",
           ])
           patch = {"spec": {"source": {"helm": {"values": values}}}}

@@ -284,21 +284,6 @@ resource "helm_release" "argocd" {
   depends_on = [aws_eks_node_group.system]
 }
 
-resource "kubernetes_service_account" "load_balancer_controller" {
-  metadata {
-    name      = "aws-load-balancer-controller"
-    namespace = "kube-system"
-
-    annotations = {
-      "eks.amazonaws.com/role-arn" = aws_iam_role.load_balancer_controller.arn
-    }
-  }
-
-  automount_service_account_token = true
-
-  depends_on = [aws_eks_addon.coredns]
-}
-
 resource "helm_release" "load_balancer_controller" {
   name              = "aws-load-balancer-controller"
   namespace         = "kube-system"
@@ -324,17 +309,17 @@ resource "helm_release" "load_balancer_controller" {
     value = data.terraform_remote_state.foundation.outputs.vpc_id
   }
 
-  set {
-    name  = "serviceAccount.create"
-    value = "false"
-  }
+  values = [yamlencode({
+    serviceAccount = {
+      create = true
+      name   = "aws-load-balancer-controller"
+      annotations = {
+        "eks.amazonaws.com/role-arn" = aws_iam_role.load_balancer_controller.arn
+      }
+    }
+  })]
 
-  set {
-    name  = "serviceAccount.name"
-    value = kubernetes_service_account.load_balancer_controller.metadata[0].name
-  }
-
-  depends_on = [kubernetes_service_account.load_balancer_controller]
+  depends_on = [aws_eks_addon.coredns]
 }
 
 resource "helm_release" "karpenter" {
@@ -488,168 +473,6 @@ resource "aws_iam_role_policy_attachment" "karpenter_node_cni" {
 resource "aws_iam_role_policy_attachment" "karpenter_node_ecr" {
   role       = aws_iam_role.karpenter.name
   policy_arn = "arn:aws:iam::aws:policy/AmazonEC2ContainerRegistryPullOnly"
-}
-
-resource "kubernetes_manifest" "karpenter_node_class" {
-  manifest = {
-    apiVersion = "karpenter.k8s.aws/v1"
-    kind       = "EC2NodeClass"
-    metadata = {
-      name = "gpu"
-    }
-    spec = {
-      amiFamily = "AL2"
-      amiSelectorTerms = [{
-        alias = "al2@latest"
-      }]
-      role = aws_iam_role.karpenter.name
-      subnetSelectorTerms = [
-        for subnet_id in data.terraform_remote_state.foundation.outputs.private_subnet_ids : {
-          id = subnet_id
-        }
-      ]
-      securityGroupSelectorTerms = [{
-        id = aws_security_group.cluster.id
-      }]
-      tags = {
-        Project   = var.project_name
-        ManagedBy = "karpenter"
-        Lifecycle = "ephemeral"
-        SessionId = var.session_id
-        ExpiresAt = var.expires_at
-      }
-    }
-  }
-
-  depends_on = [helm_release.karpenter]
-}
-
-resource "kubernetes_manifest" "karpenter_spot_node_pool" {
-  manifest = {
-    apiVersion = "karpenter.sh/v1"
-    kind       = "NodePool"
-    metadata = {
-      name = "gpu-spot"
-    }
-    spec = {
-      template = {
-        metadata = {
-          labels = {
-            workload = "gpu"
-          }
-        }
-        spec = {
-          nodeClassRef = {
-            group = "karpenter.k8s.aws"
-            kind  = "EC2NodeClass"
-            name  = kubernetes_manifest.karpenter_node_class.manifest.metadata.name
-          }
-          taints = [{
-            effect = "NoSchedule"
-            key    = "accelerator"
-            value  = "gpu"
-          }]
-          requirements = [
-            {
-              key      = "karpenter.sh/capacity-type"
-              operator = "In"
-              values   = ["spot"]
-            },
-            {
-              key      = "karpenter.k8s.aws/instance-family"
-              operator = "In"
-              values   = ["g4dn"]
-            },
-            {
-              key      = "karpenter.k8s.aws/instance-size"
-              operator = "In"
-              values   = ["xlarge"]
-            }
-          ]
-        }
-      }
-      limits = {
-        cpu              = "4"
-        "nvidia.com/gpu" = "1"
-      }
-      disruption = {
-        consolidationPolicy = "WhenEmptyOrUnderutilized"
-        consolidateAfter    = "1m"
-      }
-      weight = 100
-    }
-  }
-
-  depends_on = [kubernetes_manifest.karpenter_node_class]
-}
-
-resource "kubernetes_manifest" "karpenter_on_demand_node_pool" {
-  count = var.on_demand_fallback_enabled ? 1 : 0
-
-  manifest = {
-    apiVersion = "karpenter.sh/v1"
-    kind       = "NodePool"
-    metadata = {
-      name = "gpu-on-demand"
-    }
-    spec = {
-      template = {
-        metadata = {
-          labels = {
-            workload = "gpu"
-          }
-        }
-        spec = {
-          nodeClassRef = {
-            group = "karpenter.k8s.aws"
-            kind  = "EC2NodeClass"
-            name  = kubernetes_manifest.karpenter_node_class.manifest.metadata.name
-          }
-          taints = [{
-            effect = "NoSchedule"
-            key    = "accelerator"
-            value  = "gpu"
-          }]
-          requirements = [
-            {
-              key      = "karpenter.sh/capacity-type"
-              operator = "In"
-              values   = ["on-demand"]
-            },
-            {
-              key      = "karpenter.k8s.aws/instance-family"
-              operator = "In"
-              values   = ["g4dn"]
-            },
-            {
-              key      = "karpenter.k8s.aws/instance-size"
-              operator = "In"
-              values   = ["xlarge"]
-            }
-          ]
-        }
-      }
-      limits = {
-        cpu              = "4"
-        "nvidia.com/gpu" = "1"
-      }
-      disruption = {
-        consolidationPolicy = "WhenEmptyOrUnderutilized"
-        consolidateAfter    = "1m"
-      }
-      weight = 1
-    }
-  }
-
-  depends_on = [kubernetes_manifest.karpenter_node_class]
-}
-
-resource "kubernetes_namespace" "session" {
-  metadata {
-    name = "llm-session"
-  }
-
-  depends_on = [helm_release.argocd]
 }
 
 locals {

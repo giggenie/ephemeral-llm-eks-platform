@@ -1,5 +1,7 @@
 session:
   namespace: llm-session
+  projectName: ""
+  id: ""
   expiresAt: ""
 
 serviceAccount:
@@ -59,3 +61,10 @@ metrics:
 networkPolicy:
   vpcCidr: 10.40.0.0/16
   httpsEgressCidr: 0.0.0.0/0
+
+karpenter:
+  enabled: false
+  roleName: ""
+  subnetIds: []
+  securityGroupId: ""
+  onDemandFallbackEnabled: true
