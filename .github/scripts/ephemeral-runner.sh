@@ -27,9 +27,9 @@ case "${1:-}" in
 #!/bin/bash
 set -euo pipefail
 exec > >(tee -a /var/log/ephemeral-runner.log | logger -t ephemeral-runner -s 2>/dev/console) 2>&1
-for command in aws curl git jq tar gzip; do
-  command -v "$command" >/dev/null || {
-    echo "Required command is missing: $command" >&2
+for tool in aws curl git jq tar gzip; do
+  command -v "\$tool" >/dev/null || {
+    echo "Required command is missing: \$tool" >&2
     exit 1
   }
 done
