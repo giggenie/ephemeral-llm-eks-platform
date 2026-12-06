@@ -26,7 +26,8 @@ jobs:
     with:
       label: ephemeral-${{ github.run_id }}-plan
       environment: plan
-    secrets: inherit
+    secrets:
+      runner_app_private_key: ${{ secrets.RUNNER_APP_PRIVATE_KEY }}
 
   plan:
     needs: bootstrap-plan
@@ -109,7 +110,7 @@ jobs:
           retention-days: 1
 
   cleanup-plan:
-    if: ${{ always() }}
+    if: ${{ always() && needs.bootstrap-plan.result == 'success' && needs.bootstrap-plan.outputs.instance_id != '' }}
     needs: [plan, bootstrap-plan]
     uses: ./.github/workflows/runner-cleanup.yml
     with:
@@ -124,7 +125,8 @@ jobs:
     with:
       label: ephemeral-${{ github.run_id }}-apply
       environment: apply
-    secrets: inherit
+    secrets:
+      runner_app_private_key: ${{ secrets.RUNNER_APP_PRIVATE_KEY }}
 
   apply:
     needs: [plan, bootstrap-apply]
@@ -171,7 +173,7 @@ jobs:
         run: terraform apply -auto-approve -input=false tfplan
 
   cleanup-apply:
-    if: ${{ always() }}
+    if: ${{ always() && needs.bootstrap-apply.result == 'success' && needs.bootstrap-apply.outputs.instance_id != '' }}
     needs: [apply, bootstrap-apply]
     uses: ./.github/workflows/runner-cleanup.yml
     with:

@@ -18,7 +18,8 @@ jobs:
     with:
       label: ephemeral-${{ github.run_id }}-verify
       environment: apply
-    secrets: inherit
+    secrets:
+      runner_app_private_key: ${{ secrets.RUNNER_APP_PRIVATE_KEY }}
 
   verify:
     needs: bootstrap
@@ -44,7 +45,7 @@ jobs:
             --metric-data "MetricName=SessionVerified,Value=1,Unit=Count"
 
   cleanup:
-    if: ${{ always() }}
+    if: ${{ always() && needs.bootstrap.result == 'success' && needs.bootstrap.outputs.instance_id != '' }}
     needs: [verify, bootstrap]
     uses: ./.github/workflows/runner-cleanup.yml
     with:

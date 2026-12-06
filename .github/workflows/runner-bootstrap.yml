@@ -2,6 +2,9 @@ name: Bootstrap ephemeral runner
 
 on:
   workflow_call:
+    secrets:
+      runner_app_private_key:
+        required: true
     inputs:
       label:
         required: true
@@ -37,7 +40,7 @@ jobs:
         uses: actions/create-github-app-token@v1
         with:
           app-id: ${{ vars.RUNNER_APP_ID }}
-          private-key: ${{ secrets.RUNNER_APP_PRIVATE_KEY }}
+          private-key: ${{ secrets.runner_app_private_key }}
           owner: ${{ github.repository_owner }}
           repositories: ${{ github.event.repository.name }}
       - uses: aws-actions/configure-aws-credentials@v4
