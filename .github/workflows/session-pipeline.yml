@@ -296,7 +296,7 @@ jobs:
           CLUSTER_SECURITY_GROUP_ID="$cluster_security_group_id" \
           PROJECT_NAME="$PROJECT_NAME" \
           SESSION_ID="$SESSION_ID" \
-          python - <<'PY'
+          python3 - <<'PY'
           import json
           import os
           from pathlib import Path

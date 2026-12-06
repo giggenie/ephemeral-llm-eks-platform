@@ -3,6 +3,8 @@
 const assert = require("node:assert/strict");
 const { spawnSync } = require("node:child_process");
 const fs = require("node:fs");
+const os = require("node:os");
+const path = require("node:path");
 const test = require("node:test");
 
 const read = (file) => fs.readFileSync(`.github/workflows/${file}`, "utf8");
@@ -72,6 +74,51 @@ test("warm-up creates the session namespace before the gateway secret", () => {
   const namespace = workflow.indexOf("kubectl create namespace llm-session --dry-run=client -o yaml | kubectl apply -f -");
   const secret = workflow.indexOf("kubectl -n llm-session create secret generic llm-session-auth");
   assert.ok(namespace >= 0 && namespace < secret);
+});
+
+test("warm-up has a Python 3 interpreter on ephemeral runners", () => {
+  const runner = fs.readFileSync(".github/scripts/ephemeral-runner.sh", "utf8");
+  assert.match(runner, /dnf install -y libicu nodejs python3/);
+  assert.match(read("session-pipeline.yml"), /python3 - <<'PY'/);
+});
+
+test("warm-up generates an Argo application patch with the configured model", () => {
+  const workflow = read("session-pipeline.yml").replace(/\r\n/g, "\n");
+  const embedded = workflow.match(/          python3 - <<'PY'\n([\s\S]*?)\n          PY/);
+  assert.ok(embedded, "warm-up Python script not found");
+  const directory = fs.mkdtempSync(path.join(os.tmpdir(), "session-patch-"));
+  try {
+    const result = spawnSync("python3", ["-c", embedded[1].replace(/^ {10}/gm, "")], {
+      cwd: directory,
+      encoding: "utf8",
+      env: {
+        ...process.env,
+        PROJECT_NAME: "project",
+        SESSION_ID: "session",
+        MODEL_ROLE_ARN: "arn:example",
+        MODEL_NAME: 'model "quoted"',
+        MODEL_ARTIFACT_BUCKET: "models",
+        MODEL_ARTIFACT_KEY: "model.tar.gz",
+        MODEL_ARTIFACT_SHA256: "a".repeat(64),
+        INGRESS_HOSTNAME: "example.test",
+        ACM_CERTIFICATE_ARN: "arn:certificate",
+        ALB_SECURITY_GROUP_ID: "sg-alb",
+        VPC_CIDR: "10.0.0.0/16",
+        KARPENTER_ROLE_NAME: "node-role",
+        PRIVATE_SUBNET_IDS_JSON: '["subnet-a","subnet-b"]',
+        CLUSTER_SECURITY_GROUP_ID: "sg-cluster",
+      },
+    });
+    if (result.error) throw result.error;
+    assert.equal(result.status, 0, result.stderr);
+    const patch = JSON.parse(fs.readFileSync(path.join(directory, "application-patch.json"), "utf8"));
+    const values = patch.spec.source.helm.values;
+    assert.match(values, /name: "model \\"quoted\\""/);
+    assert.match(values, /artifactUri: "s3:\/\/models\/model\.tar\.gz"/);
+    assert.match(values, /    - "subnet-a"\n    - "subnet-b"/);
+  } finally {
+    fs.rmSync(directory, { recursive: true, force: true });
+  }
 });
 
 test("foundation plan applies only for changes and propagates errors", () => {
