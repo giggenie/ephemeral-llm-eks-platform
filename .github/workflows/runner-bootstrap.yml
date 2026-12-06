@@ -54,8 +54,16 @@ jobs:
           LABEL: ${{ inputs.label }}
         run: |
           set -euo pipefail
-          request="$(jq -n --arg name "$LABEL" --arg labels "$LABEL" \
-            '{name:$name, labels:[$labels], work_folder:"_work"}')"
+          runner_group_id="$(curl --fail --silent --show-error \
+            -H "Authorization: Bearer ${GH_TOKEN}" \
+            -H "Accept: application/vnd.github+json" \
+            "https://api.github.com/repos/${GITHUB_REPOSITORY}/actions/runner-groups" |
+            jq -er '[.runner_groups[] | select(.name == "Default") | .id][0]')"
+          request="$(jq -n \
+            --arg name "$LABEL" \
+            --arg labels "$LABEL" \
+            --argjson runner_group_id "$runner_group_id" \
+            '{name:$name, runner_group_id:$runner_group_id, labels:[$labels], work_folder:"_work"}')"
           response="$(curl --silent --show-error --write-out $'\n%{http_code}' \
               -X POST \
               -H "Authorization: Bearer ${GH_TOKEN}" \
