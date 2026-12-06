@@ -31,7 +31,7 @@ foundation run. Configure these GitHub repository or environment variables:
 - `RUNNER_SECURITY_GROUP_ID`
 - `RUNNER_SUBNET_ID`
 - `RUNNER_AMI_PARAMETER` (use the foundation output value)
-- `GITHUB_APP_ID` (GitHub App used for JIT runner registration)
+- `RUNNER_APP_ID` (GitHub App used for JIT runner registration)
 
 Add `GITHUB_APP_PRIVATE_KEY` as a masked repository or environment secret.
 The GitHub App needs repository Administration: write permission for JIT
