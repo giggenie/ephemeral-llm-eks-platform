@@ -17,6 +17,7 @@ case "${1:-}" in
     aws ssm put-parameter \
       --name "$parameter_name" \
       --type SecureString \
+      --tier Advanced \
       --value "$JIT_CONFIG" \
       --overwrite >/dev/null
 
