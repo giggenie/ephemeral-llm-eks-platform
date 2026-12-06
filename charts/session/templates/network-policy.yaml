@@ -18,5 +18,33 @@ spec:
         - podSelector:
             matchLabels:
               app.kubernetes.io/name: {{ include "llm-session.name" . }}
+    - from:
+        - ipBlock:
+            cidr: {{ .Values.networkPolicy.vpcCidr | quote }}
+      ports:
+        - protocol: TCP
+          port: 8080
   egress:
-    - {}
+    - to:
+        - namespaceSelector:
+            matchLabels:
+              kubernetes.io/metadata.name: kube-system
+      ports:
+        - protocol: UDP
+          port: 53
+        - protocol: TCP
+          port: 53
+    - to:
+        - ipBlock:
+            cidr: {{ .Values.networkPolicy.httpsEgressCidr | quote }}
+      ports:
+        - protocol: TCP
+          port: 443
+    - to:
+        - podSelector:
+            matchLabels:
+              app.kubernetes.io/name: {{ include "llm-session.name" . }}
+              app.kubernetes.io/component: model
+      ports:
+        - protocol: TCP
+          port: 8000

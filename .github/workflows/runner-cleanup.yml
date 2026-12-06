@@ -1,0 +1,37 @@
+name: Cleanup ephemeral runner
+
+on:
+  workflow_call:
+    inputs:
+      instance_id:
+        required: true
+        type: string
+      parameter_name:
+        required: true
+        type: string
+      environment:
+        required: false
+        type: string
+        default: plan
+
+permissions:
+  contents: read
+  id-token: write
+
+jobs:
+  cleanup:
+    if: ${{ always() }}
+    runs-on: ubuntu-latest
+    environment: ${{ inputs.environment }}
+    steps:
+      - uses: actions/checkout@v4
+      - uses: aws-actions/configure-aws-credentials@v4
+        with:
+          aws-region: ${{ vars.AWS_REGION }}
+          role-to-assume: ${{ vars.AWS_RUNNER_ROLE_ARN }}
+      - name: Terminate runner
+        env:
+          AWS_REGION: ${{ vars.AWS_REGION }}
+          RUNNER_INSTANCE_ID: ${{ inputs.instance_id }}
+          RUNNER_PARAMETER_NAME: ${{ inputs.parameter_name }}
+        run: bash .github/scripts/ephemeral-runner.sh cleanup

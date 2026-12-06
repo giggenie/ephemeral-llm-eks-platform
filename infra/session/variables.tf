@@ -20,7 +20,7 @@ variable "expires_at" {
 
 variable "cluster_version" {
   type    = string
-  default = "1.31"
+  default = "1.32"
 }
 
 variable "foundation_state_bucket" {
@@ -44,12 +44,19 @@ variable "on_demand_fallback_enabled" {
 
 variable "eks_public_access_cidrs" {
   type        = list(string)
-  description = "Explicit CIDRs allowed to reach the EKS public endpoint."
+  description = "Temporary CIDRs allowed to reach the EKS public endpoint during migration."
+  default     = []
 
   validation {
-    condition     = length(var.eks_public_access_cidrs) > 0 && !contains(var.eks_public_access_cidrs, "0.0.0.0/0")
+    condition     = !contains(var.eks_public_access_cidrs, "0.0.0.0/0")
     error_message = "Provide at least one restricted EKS API CIDR; 0.0.0.0/0 is prohibited."
   }
+}
+
+variable "eks_public_access_enabled" {
+  type        = bool
+  description = "Temporary migration switch for the EKS public endpoint."
+  default     = false
 }
 
 variable "model_artifact_bucket" {

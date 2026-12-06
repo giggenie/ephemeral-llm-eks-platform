@@ -21,8 +21,16 @@ concurrency:
   cancel-in-progress: false
 
 jobs:
+  bootstrap:
+    uses: ./.github/workflows/runner-bootstrap.yml
+    with:
+      label: ephemeral-${{ github.run_id }}-destroy
+      environment: destroy
+    secrets: inherit
+
   destroy:
-    runs-on: ubuntu-latest
+    needs: bootstrap
+    runs-on: [self-hosted, "${{ needs.bootstrap.outputs.label }}"]
     environment: destroy
     steps:
       - uses: actions/checkout@v4
@@ -69,3 +77,13 @@ jobs:
           test -z "$(aws ec2 describe-vpc-endpoints --filters "Name=tag:SessionId,Values=${SESSION_ID}" "Name=state,Values=available,pending,deleting" --query 'VpcEndpoints[].VpcEndpointId' --output text)"
           test -z "$(aws ec2 describe-addresses --filters "Name=tag:SessionId,Values=${SESSION_ID}" --query 'Addresses[].AllocationId' --output text)"
           echo "No tagged session resources remain."
+
+  cleanup:
+    if: ${{ always() }}
+    needs: [destroy, bootstrap]
+    uses: ./.github/workflows/runner-cleanup.yml
+    with:
+      instance_id: ${{ needs.bootstrap.outputs.instance_id }}
+      parameter_name: ${{ needs.bootstrap.outputs.parameter_name }}
+      environment: destroy
+    secrets: inherit

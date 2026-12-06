@@ -1,0 +1,76 @@
+name: Bootstrap ephemeral runner
+
+on:
+  workflow_call:
+    inputs:
+      label:
+        required: true
+        type: string
+      environment:
+        required: false
+        type: string
+        default: plan
+    outputs:
+      label:
+        value: ${{ jobs.bootstrap.outputs.label }}
+      instance_id:
+        value: ${{ jobs.bootstrap.outputs.instance_id }}
+      parameter_name:
+        value: ${{ jobs.bootstrap.outputs.parameter_name }}
+
+permissions:
+  contents: read
+  id-token: write
+
+jobs:
+  bootstrap:
+    runs-on: ubuntu-latest
+    environment: ${{ inputs.environment }}
+    outputs:
+      label: ${{ steps.launch.outputs.label }}
+      instance_id: ${{ steps.launch.outputs.instance_id }}
+      parameter_name: ${{ steps.launch.outputs.parameter_name }}
+    steps:
+      - uses: actions/checkout@v4
+      - name: Create GitHub App token
+        id: app-token
+        uses: actions/create-github-app-token@v1
+        with:
+          app-id: ${{ vars.GITHUB_APP_ID }}
+          private-key: ${{ secrets.GITHUB_APP_PRIVATE_KEY }}
+          owner: ${{ github.repository_owner }}
+          repositories: ${{ github.event.repository.name }}
+      - uses: aws-actions/configure-aws-credentials@v4
+        with:
+          aws-region: ${{ vars.AWS_REGION }}
+          role-to-assume: ${{ vars.AWS_RUNNER_ROLE_ARN }}
+      - name: Create JIT runner
+        id: jit
+        env:
+          GH_TOKEN: ${{ steps.app-token.outputs.token }}
+          LABEL: ${{ inputs.label }}
+        run: |
+          set -euo pipefail
+          jq -n --arg name "$LABEL" --arg labels "$LABEL" \
+            '{name:$name, labels:[$labels], work_folder:"_work"}' |
+            curl --fail --silent --show-error \
+              -X POST \
+              -H "Authorization: Bearer ${GH_TOKEN}" \
+              -H "Accept: application/vnd.github+json" \
+              "https://api.github.com/repos/${GITHUB_REPOSITORY}/actions/runners/generate-jitconfig" \
+              --data-binary @- |
+            jq -er '.encoded_jit_config' > jit-config
+          echo "jit_config=$(cat jit-config)" >> "$GITHUB_OUTPUT"
+      - name: Launch runner
+        id: launch
+        env:
+          AWS_REGION: ${{ vars.AWS_REGION }}
+          AWS_RUNNER_ROLE_ARN: ${{ vars.AWS_RUNNER_ROLE_ARN }}
+          RUNNER_INSTANCE_PROFILE: ${{ vars.RUNNER_INSTANCE_PROFILE }}
+          RUNNER_SECURITY_GROUP_ID: ${{ vars.RUNNER_SECURITY_GROUP_ID }}
+          RUNNER_SUBNET_ID: ${{ vars.RUNNER_SUBNET_ID }}
+          RUNNER_AMI_PARAMETER: ${{ vars.RUNNER_AMI_PARAMETER }}
+          RUNNER_LABEL: ${{ inputs.label }}
+          JIT_CONFIG: ${{ steps.jit.outputs.jit_config }}
+          PROJECT_NAME: ${{ vars.PROJECT_NAME }}
+        run: bash .github/scripts/ephemeral-runner.sh bootstrap
