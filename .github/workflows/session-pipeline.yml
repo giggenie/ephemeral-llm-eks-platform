@@ -44,7 +44,7 @@ jobs:
   plan:
     needs: bootstrap-plan
     runs-on: [self-hosted, "${{ needs.bootstrap-plan.outputs.label }}"]
-    environment: plan
+    environment: apply
     outputs:
       session_id: ${{ steps.context.outputs.session_id }}
       model_name: ${{ steps.context.outputs.model_name }}
@@ -82,7 +82,7 @@ jobs:
       - uses: aws-actions/configure-aws-credentials@v4
         with:
           aws-region: ${{ vars.AWS_REGION }}
-          role-to-assume: ${{ vars.AWS_PLAN_ROLE_ARN }}
+          role-to-assume: ${{ vars.AWS_SESSION_PLAN_ROLE_ARN }}
       - name: Verify model artifact
         run: aws s3api head-object --bucket "${{ vars.MODEL_ARTIFACT_BUCKET }}" --key "${{ vars.MODEL_ARTIFACT_KEY }}"
       - name: Terraform init

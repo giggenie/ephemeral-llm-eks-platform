@@ -141,6 +141,23 @@ resource "aws_eks_access_entry" "destroy" {
   type          = "STANDARD"
 }
 
+resource "aws_eks_access_entry" "session_plan" {
+  cluster_name  = aws_eks_cluster.session.name
+  principal_arn = data.terraform_remote_state.foundation.outputs.github_session_plan_role_arn
+  type          = "STANDARD"
+}
+
+resource "aws_eks_access_policy_association" "session_plan_secrets" {
+  cluster_name  = aws_eks_cluster.session.name
+  principal_arn = data.terraform_remote_state.foundation.outputs.github_session_plan_role_arn
+  policy_arn    = "arn:aws:eks::aws:cluster-access-policy/AmazonEKSSecretReaderPolicy"
+  access_scope {
+    type       = "namespace"
+    namespaces = ["argocd", "karpenter", "kube-system"]
+  }
+  depends_on = [aws_eks_access_entry.session_plan]
+}
+
 resource "aws_eks_access_policy_association" "github_admin" {
   cluster_name  = aws_eks_cluster.session.name
   principal_arn = data.terraform_remote_state.foundation.outputs.github_apply_role_arn
@@ -166,7 +183,8 @@ resource "time_sleep" "eks_access_propagation" {
 
   depends_on = [
     aws_eks_access_policy_association.github_admin,
-    aws_eks_access_policy_association.destroy_admin
+    aws_eks_access_policy_association.destroy_admin,
+    aws_eks_access_policy_association.session_plan_secrets
   ]
 }
 

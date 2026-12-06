@@ -51,6 +51,22 @@ test("session jobs share an explicit kubeconfig between AWS and kubectl", () => 
   }
 });
 
+test("existing session plans use the protected, dedicated read-only role", () => {
+  const workflow = read("session-pipeline.yml");
+  const plan = workflow.match(/  plan:\s*\n[\s\S]*?\n  cleanup-plan:/);
+  assert.ok(plan);
+  assert.match(plan[0], /environment: apply/);
+  assert.match(plan[0], /role-to-assume: \$\{\{ vars\.AWS_SESSION_PLAN_ROLE_ARN \}\}/);
+  const foundation = fs.readFileSync("infra/foundation/main.tf", "utf8");
+  assert.match(foundation, /environment:apply/);
+  assert.match(foundation, /"sqs:GetQueueAttributes"/);
+  assert.match(foundation, /"events:DescribeRule"/);
+  const session = fs.readFileSync("infra/session/main.tf", "utf8");
+  assert.match(session, /github_session_plan_role_arn/);
+  assert.match(session, /AmazonEKSSecretReaderPolicy/);
+  assert.match(session, /namespaces = \["argocd", "karpenter", "kube-system"\]/);
+});
+
 test("foundation plan applies only for changes and propagates errors", () => {
   const workflow = read("foundation-apply.yml").replace(/\r\n/g, "\n");
   const script = workflow.match(/          if terraform plan -input=false -out=tfplan -detailed-exitcode; then\n[\s\S]*?\n          fi/);

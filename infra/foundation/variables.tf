@@ -15,6 +15,11 @@ variable "github_repository" {
   description = "GitHub OIDC subject repository identifier in owner@owner-id/name@repository-id form."
 }
 
+variable "foundation_state_bucket" {
+  type        = string
+  description = "S3 bucket containing Terraform state and lock files."
+}
+
 variable "budget_alert_email" {
   type        = string
   description = "Optional email address for the AWS budget forecast notification."

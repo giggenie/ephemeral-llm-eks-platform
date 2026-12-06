@@ -14,6 +14,8 @@ foundation run. Configure these GitHub repository or environment variables:
 - `PROJECT_NAME`
 - `FOUNDATION_STATE_BUCKET`
 - `AWS_PLAN_ROLE_ARN`
+- `AWS_SESSION_PLAN_ROLE_ARN` (foundation output `github_session_plan_role_arn`;
+  for initial setup, `arn:aws:iam::<account-id>:role/<project-name>-github-session-plan`)
 - `AWS_APPLY_ROLE_ARN`
 - `AWS_DESTROY_ROLE_ARN`
 - `AWS_BOOTSTRAP_ROLE_ARN` (pre-existing GitHub OIDC role used only to bootstrap the foundation)
@@ -41,6 +43,9 @@ must contain an nginx `htpasswd` line, for example generated with
 `htpasswd -nbB operator '<password>'`.
 Configure an unreviewed `runner-reaper` environment so the scheduled cleanup
 workflow can assume `AWS_RUNNER_ROLE_ARN` without manual approval.
+The session plan runs in the protected `apply` environment using a separate
+read-only role. It can read Kubernetes Secrets only in the Helm release
+namespaces and write only session Terraform lock files.
 
 The GitHub repository value passed to `infra\foundation` must match the
 repository-ID subject used by the OIDC trust policy:

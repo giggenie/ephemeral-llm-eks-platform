@@ -54,6 +54,10 @@ output "github_plan_role_arn" {
   value = aws_iam_role.github_terraform["plan"].arn
 }
 
+output "github_session_plan_role_arn" {
+  value = aws_iam_role.github_session_plan.arn
+}
+
 output "github_apply_role_arn" {
   value = aws_iam_role.github_terraform["apply"].arn
 }
