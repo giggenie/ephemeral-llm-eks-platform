@@ -289,6 +289,7 @@ resource "aws_iam_role_policy" "github_terraform" {
       Action = each.key == "plan" ? [
         "acm:Describe*",
         "acm:List*",
+        "budgets:ListTagsForResource",
         "budgets:ViewBudget",
         "cloudwatch:Describe*",
         "cloudwatch:Get*",
