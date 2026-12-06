@@ -113,11 +113,26 @@ test("warm-up generates an Argo application patch with the configured model", ()
     assert.equal(result.status, 0, result.stderr);
     const patch = JSON.parse(fs.readFileSync(path.join(directory, "application-patch.json"), "utf8"));
     const values = patch.spec.source.helm.values;
+    assert.match(values, /model:\n  replicas: 1\n/);
     assert.match(values, /name: "model \\"quoted\\""/);
     assert.match(values, /artifactUri: "s3:\/\/models\/model\.tar\.gz"/);
     assert.match(values, /    - "subnet-a"\n    - "subnet-b"/);
   } finally {
     fs.rmSync(directory, { recursive: true, force: true });
+  }
+});
+
+test("warm and verify workflows fail closed on workload readiness", () => {
+  for (const file of ["session-pipeline.yml", "session-warmup.yml"]) {
+    const workflow = read(file);
+    assert.doesNotMatch(workflow, /kubectl -n llm-session scale deployment/);
+    assert.match(workflow, /node \.github\/scripts\/session-readiness\.js 1200/);
+  }
+  for (const file of ["session-pipeline.yml", "session-verify.yml"]) {
+    const workflow = read(file);
+    const check = workflow.lastIndexOf("node .github/scripts/session-readiness.js");
+    const metric = workflow.indexOf("MetricName=SessionVerified");
+    assert.ok(check >= 0 && check < metric, file);
   }
 });
 

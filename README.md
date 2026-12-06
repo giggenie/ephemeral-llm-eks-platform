@@ -84,6 +84,11 @@ and pauses the foundation NAT gateway and SSM interface endpoints. It retains
 the foundation VPC, S3 buckets, Terraform state, ECR repository, and IAM roles.
 Configure required reviewers on `apply`, `destroy`, and `foundation-apply`.
 
+Warm-up requests one model replica through Argo CD and waits for the current
+application configuration to be synced and healthy, with both the model and
+gateway deployments ready. Verification publishes `SessionVerified` only when
+those checks pass; it does not exercise an inference request.
+
 The session uses one `t3.medium` system node and one Karpenter controller
 replica. Karpenter's CRDs are managed by a separate Helm release so they can be
 upgraded with the controller. Existing clusters that installed CRDs through an

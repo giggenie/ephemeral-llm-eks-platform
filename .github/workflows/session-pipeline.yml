@@ -314,6 +314,7 @@ jobs:
               "serviceAccount:",
               f"  roleArn: {scalar(os.environ['MODEL_ROLE_ARN'])}",
               "model:",
+              "  replicas: 1",
               f"  name: {scalar(os.environ['MODEL_NAME'])}",
               f"  artifactUri: {scalar('s3://' + os.environ['MODEL_ARTIFACT_BUCKET'] + '/' + os.environ['MODEL_ARTIFACT_KEY'])}",
               f"  sha256: {scalar(os.environ['MODEL_ARTIFACT_SHA256'])}",
@@ -340,12 +341,8 @@ jobs:
           Path("application-patch.json").write_text(json.dumps(patch), encoding="utf-8")
           PY
           kubectl -n argocd patch application llm-session --type merge --patch-file application-patch.json
-      - name: Wait for Argo application
-        run: kubectl -n argocd wait --for=jsonpath='{.status.sync.status}'=Synced application/llm-session --timeout=20m
-      - name: Scale model for warm-up
-        run: |
-          kubectl -n llm-session scale deployment/llm-session-llm-session-model --replicas=1
-          kubectl -n llm-session rollout status deployment/llm-session-llm-session-model --timeout=20m
+      - name: Wait for session readiness
+        run: node .github/scripts/session-readiness.js 1200
       - name: Verify model service
         run: kubectl -n llm-session get pods,svc -o wide
 
@@ -390,6 +387,7 @@ jobs:
           kubectl get nodes
           kubectl -n argocd get applications
           kubectl -n llm-session get deployments,pods
+          node .github/scripts/session-readiness.js
       - name: Upload verification metric
         run: |
           aws cloudwatch put-metric-data \

@@ -44,6 +44,7 @@ jobs:
           kubectl get nodes
           kubectl -n argocd get applications
           kubectl -n llm-session get deployments,pods
+          node .github/scripts/session-readiness.js
       - name: Upload verification metric
         run: |
           aws cloudwatch put-metric-data \
