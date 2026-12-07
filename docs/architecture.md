@@ -65,6 +65,12 @@ The session is managed by a separate Terraform root and state key. It contains:
 - ALB, target group, and session ingress resources.
 - Argo CD, Helm-managed workloads, temporary EBS volumes, and Kubernetes state.
 
+New sessions use Kubernetes 1.35 with the EKS STANDARD upgrade policy and
+AL2023 GPU nodes. The policy avoids extended-support charges by allowing
+automatic control-plane upgrades at the end of standard support; component
+versions must be reviewed before that point. Standard EKS and other resource
+charges still apply while a session is running.
+
 Every session resource must include:
 
 ```text

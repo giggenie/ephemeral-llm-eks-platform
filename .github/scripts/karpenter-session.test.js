@@ -15,7 +15,29 @@ test("Karpenter uses the existing instance profile instead of managing one", () 
   if (result.error) throw result.error;
   assert.equal(result.status, 0, result.stderr);
   assert.match(result.stdout, /instanceProfile: "test-profile"/);
+  assert.match(result.stdout, /amiFamily: AL2023/);
+  assert.match(result.stdout, /alias: al2023@latest/);
   assert.doesNotMatch(result.stdout, /^\s+role:/m);
+});
+
+test("model requests a GPU and the device plugin can run on GPU nodes", () => {
+  const model = spawnSync("helm", [
+    "template", "llm-session", "charts/session",
+    "--show-only", "templates/model-deployment.yaml",
+  ], { encoding: "utf8" });
+  if (model.error) throw model.error;
+  assert.equal(model.status, 0, model.stderr);
+  assert.match(model.stdout, /limits:\s*\n(?:\s+.*\n)*?\s+nvidia\.com\/gpu:\s*["']?1["']?/);
+  const result = spawnSync("helm", [
+    "template", "llm-session", "charts/session",
+    "--set", "karpenter.enabled=true",
+    "--show-only", "templates/nvidia-device-plugin.yaml",
+  ], { encoding: "utf8" });
+  if (result.error) throw result.error;
+  assert.equal(result.status, 0, result.stderr);
+  assert.match(result.stdout, /kind: DaemonSet[\s\S]*?nvidia-device-plugin/);
+  assert.match(result.stdout, /key: accelerator[\s\S]*?value: gpu[\s\S]*?effect: NoSchedule/);
+  assert.match(result.stdout, /mountPath: \/var\/lib\/kubelet\/device-plugins/);
 });
 
 test("session nodes have scoped SSM endpoint access and EKS authorization", () => {

@@ -23,6 +23,10 @@ on:
         required: false
         type: boolean
         default: false
+      test_chart_from_branch:
+        required: false
+        type: boolean
+        default: false
 
 permissions:
   contents: read
@@ -106,6 +110,19 @@ jobs:
           TF_VAR_model_artifact_key: ${{ vars.MODEL_ARTIFACT_KEY }}
           TF_VAR_model_artifact_sha256: ${{ vars.MODEL_ARTIFACT_SHA256 }}
         run: terraform plan -input=false -out=tfplan
+      - name: Require standard EKS support
+        working-directory: infra/session
+        env:
+          AWS_REGION: ${{ vars.AWS_REGION }}
+        run: |
+          set -euo pipefail
+          version="$(terraform show -json tfplan | python3 -c 'import json, sys; resources = json.load(sys.stdin)["planned_values"]["root_module"]["resources"]; print(next(r["values"]["version"] for r in resources if r["address"] == "aws_eks_cluster.session"))')"
+          [[ "$version" =~ ^1\.[0-9]+$ ]]
+          status="$(aws eks describe-cluster-versions --region "$AWS_REGION" --cluster-versions "$version" --query 'clusterVersions[0].status' --output text)"
+          if [[ "$status" != "STANDARD_SUPPORT" ]]; then
+            echo "EKS Kubernetes $version is not in standard support ($status)." >&2
+            exit 1
+          fi
       - name: Hash reviewed plan
         id: plan_hash
         working-directory: infra/session
@@ -211,7 +228,7 @@ jobs:
       - uses: actions/checkout@v4
       - uses: azure/setup-kubectl@v4
         with:
-          version: v1.32.13
+          version: v1.35.3
       - uses: aws-actions/configure-aws-credentials@v4
         with:
           aws-region: ${{ vars.AWS_REGION }}
@@ -246,7 +263,13 @@ jobs:
           INGRESS_HOSTNAME: ${{ vars.INGRESS_HOSTNAME }}
           ACM_CERTIFICATE_ARN: ${{ vars.ACM_CERTIFICATE_ARN }}
           AWS_REGION: ${{ vars.AWS_REGION }}
+          TEST_CHART_FROM_BRANCH: ${{ inputs.test_chart_from_branch }}
         run: |
+          if [[ "$TEST_CHART_FROM_BRANCH" == "true" ]]; then
+            test "$SESSION_ID" = "test-k135-20261207"
+            test "$PROJECT_NAME" = "llm-sessions"
+            test "$GITHUB_REF" = "refs/heads/giggenie-unified-destroy-pipeline"
+          fi
           model_role_arn="arn:aws:iam::$(aws sts get-caller-identity --query Account --output text):role/${PROJECT_NAME}-${SESSION_ID}-model"
           export VPC_CIDR="$(aws ec2 describe-vpcs \
             --filters "Name=tag:Project,Values=${PROJECT_NAME}" "Name=tag:Lifecycle,Values=persistent" \
@@ -317,6 +340,8 @@ jobs:
           ])
           application = json.loads(Path("application.json").read_text(encoding="utf-8"))
           application["spec"]["source"]["helm"]["values"] = values
+          if os.environ.get("TEST_CHART_FROM_BRANCH") == "true":
+              application["spec"]["source"]["targetRevision"] = os.environ["GITHUB_SHA"]
           Path("application.json").write_text(json.dumps(application), encoding="utf-8")
           PY
           kubectl apply -f application.json
@@ -352,7 +377,7 @@ jobs:
       - uses: actions/checkout@v4
       - uses: azure/setup-kubectl@v4
         with:
-          version: v1.32.13
+          version: v1.35.3
       - uses: aws-actions/configure-aws-credentials@v4
         with:
           aws-region: ${{ vars.AWS_REGION }}

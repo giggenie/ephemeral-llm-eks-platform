@@ -37,7 +37,7 @@ jobs:
           role-to-assume: ${{ vars.AWS_APPLY_ROLE_ARN }}
       - uses: azure/setup-kubectl@v4
         with:
-          version: v1.32.13
+          version: v1.35.3
       - name: Configure cluster access
         run: |
           KUBECONFIG=$RUNNER_TEMP/kubeconfig

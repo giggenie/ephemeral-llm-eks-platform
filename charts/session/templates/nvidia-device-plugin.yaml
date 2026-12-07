@@ -1,0 +1,42 @@
+{{- if and .Values.model.enabled .Values.karpenter.enabled }}
+apiVersion: apps/v1
+kind: DaemonSet
+metadata:
+  name: {{ include "llm-session.fullname" . }}-nvidia-device-plugin
+  namespace: {{ .Values.session.namespace }}
+spec:
+  selector:
+    matchLabels:
+      app.kubernetes.io/component: nvidia-device-plugin
+  template:
+    metadata:
+      labels:
+        app.kubernetes.io/component: nvidia-device-plugin
+    spec:
+      nodeSelector:
+        workload: gpu
+      tolerations:
+        - key: accelerator
+          operator: Equal
+          value: gpu
+          effect: NoSchedule
+        - key: nvidia.com/gpu
+          operator: Exists
+          effect: NoSchedule
+      priorityClassName: system-node-critical
+      containers:
+        - name: nvidia-device-plugin
+          image: nvcr.io/nvidia/k8s-device-plugin:v0.17.1
+          securityContext:
+            allowPrivilegeEscalation: false
+            capabilities:
+              drop: ["ALL"]
+          volumeMounts:
+            - name: device-plugin
+              mountPath: /var/lib/kubelet/device-plugins
+      volumes:
+        - name: device-plugin
+          hostPath:
+            path: /var/lib/kubelet/device-plugins
+            type: Directory
+{{- end }}
