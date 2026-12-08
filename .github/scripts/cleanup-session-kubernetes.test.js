@@ -61,6 +61,7 @@ test("fails closed if a deletion or cluster identity check fails", () => {
 test("both destroy workflows clean up before Terraform removes controllers", () => {
   for (const file of ["destroy-infra.yml", "session-destroy.yml"]) {
     const workflow = fs.readFileSync(`.github/workflows/${file}`, "utf8");
+    assert.match(workflow, /- name: Clean up controller-managed session resources/);
     const cleanup = workflow.indexOf("node ../../.github/scripts/cleanup-session-kubernetes.js");
     const cleanupFromRoot = workflow.indexOf("node .github/scripts/cleanup-session-kubernetes.js");
     const position = Math.max(cleanup, cleanupFromRoot);

@@ -26,9 +26,10 @@ function cleanupSession(project, session, region, kubeconfig, run) {
   run("aws", ["eks", "update-kubeconfig", "--name", clusterName, "--region", region, "--kubeconfig", kubeconfig]);
 
   const exists = (kind, name) => Boolean(run("kubectl", ["get", kind, name, "--ignore-not-found", "-o", "name", "--request-timeout=30s"]).trim());
-  const remove = (args, wait = true) => run("kubectl", [
-    "delete", ...args, "--ignore-not-found", `--wait=${wait}`, "--timeout=10m", "--request-timeout=30s",
-  ]);
+  const remove = (args, wait = true) => {
+    console.log(`Cleaning ${args.join(" ")}${wait ? " (waiting for deletion)" : ""}`);
+    run("kubectl", ["delete", ...args, "--ignore-not-found", `--wait=${wait}`, "--timeout=10m", "--request-timeout=30s"]);
+  };
   if (exists("crd", "applications.argoproj.io") && exists("namespace", "argocd")) {
     remove(["applications.argoproj.io", "llm-session", "-n", "argocd"]);
   }
