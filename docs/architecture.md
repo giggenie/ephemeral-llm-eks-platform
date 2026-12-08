@@ -324,8 +324,8 @@ flowchart LR
    session-scoped resources from a reviewed plan.
 4. The Load Balancer Controller reconciles the authenticated ALB Ingress.
 5. The model ServiceAccount receives only the session model S3 object access.
-6. The init container verifies the archive SHA-256 before extracting ephemeral
-   model storage for vLLM.
+6. Init containers download the archive, verify its SHA-256, and extract it to
+   ephemeral storage mounted by vLLM.
 7. Destroy removes ingress and session resources, then leak detection verifies
    no session-tagged billable resources remain.
 
