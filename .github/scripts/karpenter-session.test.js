@@ -79,6 +79,19 @@ test("model artifact is verified, extracted, and mounted in the model container"
   assert.match(container[1], /volumeMounts:\s*\n\s*- name: model-storage\s*\n\s*mountPath: \/models/);
 });
 
+test("model checksum accepts uppercase hexadecimal input", () => {
+  const checksum = "ABCDEF0123456789".repeat(4);
+  const result = spawnSync("helm", [
+    "template", "llm-session", "charts/session",
+    "--set", "model.artifactUri=s3://example/model.tar.gz",
+    "--set-string", `model.sha256=${checksum}`,
+    "--show-only", "templates/model-deployment.yaml",
+  ], { encoding: "utf8" });
+  if (result.error) throw result.error;
+  assert.equal(result.status, 0, result.stderr);
+  assert.ok(result.stdout.includes(`echo "${checksum.toLowerCase()}  /models/model.tar.gz" | sha256sum -c -`));
+});
+
 test("session nodes have scoped SSM endpoint access and EKS authorization", () => {
   const foundation = fs.readFileSync("infra/foundation/main.tf", "utf8");
   assert.match(foundation, /resource "aws_security_group" "session_ssm"/);

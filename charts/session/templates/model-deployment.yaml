@@ -48,7 +48,7 @@ spec:
           command: ["/bin/sh", "-ec"]
           args:
             - |
-              echo "{{ .Values.model.sha256 }}  /models/model.tar.gz" | sha256sum -c -
+              echo "{{ .Values.model.sha256 | lower }}  /models/model.tar.gz" | sha256sum -c -
               tar -xzf /models/model.tar.gz -C /models
               rm /models/model.tar.gz
           volumeMounts:
