@@ -9,6 +9,11 @@ metadata:
     app.kubernetes.io/component: model
 spec:
   replicas: {{ .Values.model.replicas }}
+  strategy:
+    type: RollingUpdate
+    rollingUpdate:
+      maxSurge: 0
+      maxUnavailable: 1
   selector:
     matchLabels:
       app.kubernetes.io/name: {{ include "llm-session.name" . }}

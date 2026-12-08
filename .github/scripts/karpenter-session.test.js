@@ -40,6 +40,16 @@ test("model requests a GPU and the device plugin can run on GPU nodes", () => {
   assert.match(result.stdout, /mountPath: \/var\/lib\/kubelet\/device-plugins/);
 });
 
+test("model updates release a GPU before scheduling a replacement", () => {
+  const result = spawnSync("helm", [
+    "template", "llm-session", "charts/session",
+    "--show-only", "templates/model-deployment.yaml",
+  ], { encoding: "utf8" });
+  if (result.error) throw result.error;
+  assert.equal(result.status, 0, result.stderr);
+  assert.match(result.stdout, /strategy:\s*\n\s*type: RollingUpdate\s*\n\s*rollingUpdate:\s*\n\s*maxSurge: 0\s*\n\s*maxUnavailable: 1/);
+});
+
 test("model service account matches the IAM trust policy", () => {
   const result = spawnSync("helm", [
     "template", "llm-session", "charts/session",
