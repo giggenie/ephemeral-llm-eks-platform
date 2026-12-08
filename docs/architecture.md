@@ -187,6 +187,12 @@ an explicit confirmation string. It must:
 The workflow must never accept an arbitrary Terraform backend key from an
 untrusted input.
 
+Before Terraform destroys the session, both destroy workflows remove the
+session's Argo application and ingress, then wait for its Karpenter node
+claims, node pools, and node class to be deleted while their controllers are
+still running. Cleanup failures stop the destroy rather than removing
+controllers with outstanding finalizers.
+
 ## Kubernetes and model serving
 
 Argo CD is the application reconciler. Helm charts define the gateway, model

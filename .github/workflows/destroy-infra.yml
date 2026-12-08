@@ -63,6 +63,9 @@ jobs:
     steps:
       - uses: actions/checkout@v4
       - uses: hashicorp/setup-terraform@v3
+      - uses: azure/setup-kubectl@v4
+        with:
+          version: v1.35.3
       - uses: aws-actions/configure-aws-credentials@v4
         with:
           aws-region: ${{ vars.AWS_REGION }}
@@ -89,6 +92,8 @@ jobs:
           TF_VAR_model_artifact_bucket: ${{ vars.MODEL_ARTIFACT_BUCKET }}
           TF_VAR_model_artifact_key: ${{ vars.MODEL_ARTIFACT_KEY }}
           TF_VAR_model_artifact_sha256: ${{ vars.MODEL_ARTIFACT_SHA256 }}
+          PROJECT_NAME: ${{ vars.PROJECT_NAME }}
+          AWS_REGION: ${{ vars.AWS_REGION }}
         run: |
           set -euo pipefail
           terraform fmt -check -recursive
@@ -100,6 +105,7 @@ jobs:
               -backend-config="key=sessions/${session}/terraform.tfstate" \
               -backend-config="region=${TF_VAR_aws_region}"
             terraform validate
+            node ../../.github/scripts/cleanup-session-kubernetes.js "$session"
             terraform destroy -auto-approve -input=false
           done < <(jq -r '.[]' <<<"$SESSIONS")
 
