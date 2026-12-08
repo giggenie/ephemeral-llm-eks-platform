@@ -112,6 +112,10 @@ resource "aws_eks_cluster" "session" {
   role_arn = aws_iam_role.cluster.arn
   version  = var.cluster_version
 
+  upgrade_policy {
+    support_type = "STANDARD"
+  }
+
   vpc_config {
     subnet_ids              = data.terraform_remote_state.foundation.outputs.private_subnet_ids
     security_group_ids      = [aws_security_group.cluster.id]
@@ -244,7 +248,7 @@ resource "helm_release" "argocd" {
   create_namespace  = true
   repository        = "https://argoproj.github.io/argo-helm"
   chart             = "argo-cd"
-  version           = "7.7.16"
+  version           = "10.2.2"
   wait              = true
   timeout           = 900
   cleanup_on_fail   = true

@@ -4,9 +4,9 @@ kind: EC2NodeClass
 metadata:
   name: gpu
 spec:
-  amiFamily: AL2
+  amiFamily: AL2023
   amiSelectorTerms:
-    - alias: al2@latest
+    - alias: al2023@latest
   instanceProfile: {{ .Values.karpenter.instanceProfileName | quote }}
   subnetSelectorTerms:
     {{- range .Values.karpenter.subnetIds }}

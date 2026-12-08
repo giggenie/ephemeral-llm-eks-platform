@@ -21,6 +21,36 @@ The design optimizes for:
 Argo Rollouts, multi-model serving, multi-user access, RAG, HA, and production
 application onboarding are deferred.
 
+## Operational findings and implementation status
+
+The lifecycle and acceptance criteria below include design targets; they are
+not all implemented or verified. In the latest isolated EKS 1.35 test, the
+gateway became ready and a GPU node registered, but the model never became
+ready and inference was not demonstrated.
+
+| Issue | Fix or current status |
+|---|---|
+| Old EKS versions incurred extended-support charges. | New sessions use EKS 1.35 and the `STANDARD` upgrade policy. Recheck AWS support dates and component compatibility before future upgrades. |
+| System pods exhausted a small node; an older Karpenter version was incompatible with the cluster. | The system node uses `t3.medium`; Karpenter uses one replica, version 1.9.4, and a separately managed CRD release. The CRD ownership migration was tested on the earlier cluster. |
+| Private runners and nodes could not always reach the cluster API or SSM. | Workflows use an explicit shared kubeconfig; scoped security-group rules allow session nodes to reach SSM endpoints. Karpenter uses a pre-created instance profile and an EKS node access entry. |
+| Runner startup sometimes timed out downloading from GitHub after networking was restored. | Retrying the startup script succeeded during testing; the underlying timing or networking cause is not established, and no permanent fix is implemented. |
+| Planning an existing session needed additional permissions. | A dedicated protected, read-only session-plan role was added, with Kubernetes Secret reads limited to Helm namespaces. |
+| A green workflow masked a degraded Argo application and a model scaled back to zero. | Model replicas are set through Argo's desired Helm values. Readiness requires the current Argo source to be synced and healthy and both deployments to have their desired ready replicas; this is not an inference test. |
+| The gateway's original image ran as root despite its non-root security context. | The chart uses an unprivileged NGINX image with writable temporary storage. The gateway became ready in the latest test. |
+| An ingress initially lacked its HTTPS certificate. | The session configuration supplies the ACM certificate to the Argo chart; the earlier ingress subsequently reconciled. |
+| Spot GPU capacity was unavailable and the account initially had no G/VT GPU quota. | In `us-east-1`, AWS approved 4 vCPUs each for Spot and On-Demand; a `g4dn.xlarge` launched On-Demand. Quota does not reserve capacity. |
+| The model service-account name did not match its IAM trust, the download image lacked `tar`, and the model did not mount the artifact volume. | IAM now trusts the rendered service account; separate init containers download, verify and extract the archive to the model's mounted volume. Download, checksum and extraction succeeded in the latest test. |
+| BusyBox treated an uppercase SHA-256 digest as a mismatch. | The chart normalizes the configured digest to lowercase before checking it; the corrected checksum passed in the live test. |
+| A replacement model pod could not obtain the only GPU while the old pod held it. | The model deployment uses a zero-surge rolling update with one unavailable replica. The replacement acquired the GPU in the live test; a single-replica update causes downtime. |
+| The GPU node's 20 GiB root disk filled while pulling the vLLM image after model extraction. | **Unresolved:** size the GPU node's storage for the archive, extracted model, image layers and headroom, then test model readiness and inference. An `emptyDir` size limit does not provision disk capacity. |
+| Destroy removed controllers before their managed resources finished cleanup, leaving Helm finalizers and cloud resources behind. | The updated destroy workflows validate the session, remove the Argo application, ingress and Karpenter resources while controllers run, then destroy Terraform resources and pause idle networking. This ordering fix has not been tested on a live cluster. |
+
+Session expiry currently records an eight-hour expiry tag; it does **not**
+automatically destroy the cluster. Budget enforcement, inference smoke tests,
+and comprehensive post-destroy leak detection remain design targets. The
+temporary isolated-test branch controls must be removed after they are no
+longer needed.
+
 ## Session lifecycle
 
 1. A protected GitHub Actions workflow validates the requested session inputs.
@@ -30,11 +60,13 @@ application onboarding are deferred.
 5. The warm-up workflow starts model hydration and waits for GPU readiness.
 6. The coding agent runs the isolated validation workload.
 7. Metrics and explicit artifacts are uploaded to persistent storage.
-8. A scheduled or manual destroy workflow removes the session.
-9. AWS leak detection verifies that no session-tagged resources remain.
+8. A manual destroy workflow removes the session.
+9. AWS resources are checked for leaks; comprehensive automatic detection is
+   still required.
 
-The eight-hour limit applies to the complete environment lifetime, not GPU
-runtime alone. GPU capacity may scale to zero while the session remains alive.
+The intended eight-hour limit applies to the complete environment lifetime,
+not GPU runtime alone; it is not currently enforced by automatic teardown.
+GPU capacity may scale to zero while the session remains alive.
 
 ## Persistent foundation
 
@@ -65,6 +97,12 @@ The session is managed by a separate Terraform root and state key. It contains:
 - ALB, target group, and session ingress resources.
 - Argo CD, Helm-managed workloads, temporary EBS volumes, and Kubernetes state.
 
+New sessions use Kubernetes 1.35 with the EKS STANDARD upgrade policy and
+AL2023 GPU nodes. The policy avoids extended-support charges by allowing
+automatic control-plane upgrades at the end of standard support; component
+versions must be reviewed before that point. Standard EKS and other resource
+charges still apply while a session is running.
+
 Every session resource must include:
 
 ```text
@@ -88,22 +126,21 @@ It must not apply or destroy resources.
 
 ### Apply
 
-`session-pipeline.yml` requires a protected environment and reviewer approval.
-It verifies the reviewed commit and plan hash, enforces the eight-hour expiry,
-checks the session budget, and applies only the saved plan using GitHub OIDC.
+`session-pipeline.yml` uses a protected environment and reviewer approval. It
+binds apply to the saved plan hash and uses GitHub OIDC. Automatic expiry and
+session budget enforcement are not yet implemented.
 
 Only one session apply may run at a time for this tenant.
 
 ### Warm-up
 
-`session-warmup.yml` accepts only an allowlisted session ID and model version.
-It verifies the AWS account and cluster identity, waits for Argo CD and
-Karpenter, starts model hydration, waits for the GPU pod readiness probe, runs
-an authenticated smoke test, and uploads timing metrics.
+`session-warmup.yml` configures the model's desired replica count through Argo
+and waits for the application, model, and gateway deployments to become ready.
+It does not yet run an authenticated inference smoke test.
 
 ### Verification
 
-`session-verify.yml` runs the representative task:
+The intended representative verification task is:
 
 1. Implement one isolated feature.
 2. Run the relevant tests.
@@ -111,6 +148,9 @@ an authenticated smoke test, and uploads timing metrics.
 4. Publish a versioned artifact to S3.
 5. Restart the coding-agent pod.
 6. Reconnect and verify the artifact and metrics.
+
+The current `session-verify.yml` checks Argo and deployment readiness and
+publishes a metric; it does not yet run this task or verify inference.
 
 ### Runner and network access
 
@@ -121,6 +161,28 @@ short-lived GitHub App JIT runner configuration in encrypted Parameter Store.
 The instance registers with a unique run label, executes one job, and exits.
 An `always()` cleanup job terminates the instance and deletes the parameter;
 a scheduled reaper handles abandoned instances.
+
+For each private plan, apply, warm, verify, or destroy job, the runner
+lifecycle is:
+
+1. A GitHub-hosted bootstrap job obtains a GitHub App installation token and
+   requests a uniquely labeled, one-job runner configuration.
+2. The bootstrap job stores that configuration in an encrypted SSM parameter
+   and launches a private `t3.small` runner with an encrypted, disposable
+   30 GiB root volume and IMDSv2 required.
+3. The instance downloads and checks the runner package, installs runtime
+   dependencies, retrieves its configuration from SSM, and registers for the
+   labeled job. Bootstrap checks that the instance is online in SSM; this
+   alone does not prove that the GitHub runner registered successfully.
+4. The private runner executes the job. A separate cleanup job requests
+   termination of that instance and deletes its SSM parameter; protected
+   environments may require approval for bootstrap, the job, or cleanup.
+5. A scheduled reaper provides a backstop for abandoned runner instances.
+
+Runner cleanup is not session teardown: it does not delete the EKS cluster,
+GPU nodes, ingress, or persistent artifacts. Conversely, an unsuccessful or
+cancelled job does not prove that its runner cleanup completed; inspect the
+cleanup job and remaining AWS resources.
 
 The runner uses SSM for administration, has no inbound SSH, requires IMDSv2,
 and reaches GitHub through the persistent NAT gateway. It reaches the private
@@ -166,9 +228,10 @@ transition and must not be treated as the GitHub Actions access path.
 
 ### Destroy
 
-`session-destroy.yml` is manually triggerable, scheduled before expiry, and
-also used for failure cleanup. It requires a protected destroy environment and
-an explicit confirmation string. It must:
+`session-destroy.yml` is manually triggerable and requires a protected destroy
+environment and an explicit confirmation string. The unified
+`destroy-infra.yml` discovers validated sessions and pauses idle networking.
+Automatic expiry cleanup is not implemented. The target destroy process must:
 
 1. Validate the session ID and AWS account.
 2. Remove or disable DNS routing.
@@ -180,6 +243,12 @@ an explicit confirmation string. It must:
 
 The workflow must never accept an arbitrary Terraform backend key from an
 untrusted input.
+
+Before Terraform destroys the session, both destroy workflows remove the
+session's Argo application and ingress, then wait for its Karpenter node
+claims, node pools, and node class to be deleted while their controllers are
+still running. Cleanup failures stop the destroy rather than removing
+controllers with outstanding finalizers.
 
 ## Kubernetes and model serving
 
@@ -194,11 +263,12 @@ Karpenter provisions GPU capacity when a GPU pod is unschedulable:
 
 - Spot capacity is attempted first.
 - The primary NodePool allows only approved GPU families.
-- The maximum GPU node count is one.
+- Each configured Spot or On-Demand NodePool is limited to one GPU; together
+  they can permit up to two GPU nodes if quota and capacity allow.
 - GPU nodes are tainted and labeled.
-- A single On-Demand fallback is permitted only after a timeout, while budget
-  remains available, and only for an allowlisted instance shape.
-- Spot interruption metrics and recovery outcomes are recorded.
+- The On-Demand pool has a lower scheduling weight and uses an allowlisted
+  instance shape. A fallback timeout and budget gate are not implemented.
+- Spot interruption metrics and recovery reporting are design targets.
 
 Model weights are immutable, checksum-verified S3 artifacts. They are hydrated
 onto ephemeral local storage during the session and are not expected to survive
@@ -213,16 +283,17 @@ cluster deletion.
   groups to approved workflow paths.
 - Workloads use IRSA or EKS Pod Identity with least-privilege S3 and secret access.
 - Secrets are stored in AWS Secrets Manager and materialized only when needed.
-- Containers run as non-root with read-only filesystems and dropped capabilities.
+- The gateway runs as non-root with a read-only root filesystem and dropped
+  capabilities; equivalent hardening for every container remains work.
 - Authorization headers, prompts, responses, and source code are not logged by default.
 - Request size, token, timeout, concurrency, and rate limits are mandatory.
 - EBS, S3, ECR, and Terraform state are encrypted.
 
 ## Cost controls
 
-The session target is $10, with a soft alert at $7 and a hard application stop
-at $9. AWS Budgets are a secondary guard because billing data can lag actual
-usage. The workflow must refuse to start a session if its budget guard is active.
+The session target is $10, with a proposed soft alert at $7 and hard application
+stop at $9. These session-level controls are not yet enforced. AWS Budgets are
+a secondary guard because billing data can lag actual usage.
 
 The primary cost drivers are EKS control-plane time, GPU runtime, NAT/data
 processing, ALB time, and model/image transfer. VPC endpoints and immutable
@@ -318,8 +389,8 @@ flowchart LR
    session-scoped resources from a reviewed plan.
 4. The Load Balancer Controller reconciles the authenticated ALB Ingress.
 5. The model ServiceAccount receives only the session model S3 object access.
-6. The init container verifies the archive SHA-256 before extracting ephemeral
-   model storage for vLLM.
+6. Init containers download the archive, verify its SHA-256, and extract it to
+   ephemeral storage mounted by vLLM.
 7. Destroy removes ingress and session resources, then leak detection verifies
    no session-tagged billable resources remain.
 

@@ -53,6 +53,31 @@ test("session jobs share an explicit kubeconfig between AWS and kubectl", () => 
   }
 });
 
+test("session clusters use standard support and matching kubectl", () => {
+  const variables = fs.readFileSync("infra/session/variables.tf", "utf8");
+  assert.match(variables, /variable "cluster_version" \{[^}]*default\s*=\s*"1\.35"/);
+  const session = fs.readFileSync("infra/session/main.tf", "utf8");
+  assert.match(session, /upgrade_policy\s*\{\s*support_type\s*=\s*"STANDARD"/);
+  for (const file of ["session-pipeline.yml", "session-warmup.yml", "session-verify.yml"]) {
+    const workflow = read(file);
+    assert.doesNotMatch(workflow, /v1\.32\./);
+    assert.match(workflow, /version: v1\.35\./);
+  }
+  const workflow = read("session-pipeline.yml").replace(/\r\n/g, "\n");
+  const guard = workflow.match(/      - name: Require standard EKS support\n[\s\S]*?\n      - name: Hash reviewed plan/);
+  assert.ok(guard, "standard-support guard not found before plan upload");
+  const script = guard[0].match(/        run: \|\n([\s\S]*?)\n      - name:/)[1].replace(/^ {10}/gm, "");
+  for (const [status, expected] of [["STANDARD_SUPPORT", 0], ["EXTENDED_SUPPORT", 1], ["None", 1]]) {
+    const result = spawnSync("bash", ["-c", `
+      terraform() { printf '%s' '{"planned_values":{"root_module":{"resources":[{"address":"aws_eks_cluster.session","values":{"version":"1.35"}}]}}}'; }
+      aws() { echo "$MOCK_STATUS"; }
+      ${script}
+    `], { encoding: "utf8", env: { ...process.env, MOCK_STATUS: status, AWS_REGION: "us-east-1" } });
+    if (result.error) throw result.error;
+    assert.equal(result.status, expected, result.stderr);
+  }
+});
+
 test("existing session plans use the protected, dedicated read-only role", () => {
   const workflow = read("session-pipeline.yml");
   const plan = workflow.match(/  plan:\s*\n[\s\S]*?\n  cleanup-plan:/);
@@ -93,10 +118,7 @@ test("warm-up applies the configured Argo application without resetting its sour
     fs.writeFileSync(path.join(directory, "application.json"), JSON.stringify({
       spec: { source: { targetRevision: "main", helm: {} } },
     }));
-    const result = spawnSync("python3", ["-c", embedded[1].replace(/^ {10}/gm, "")], {
-      cwd: directory,
-      encoding: "utf8",
-      env: {
+    const env = {
         ...process.env,
         PROJECT_NAME: "project",
         SESSION_ID: "session",
@@ -112,7 +134,10 @@ test("warm-up applies the configured Argo application without resetting its sour
         KARPENTER_INSTANCE_PROFILE_NAME: "node-profile",
         PRIVATE_SUBNET_IDS_JSON: '["subnet-a","subnet-b"]',
         CLUSTER_SECURITY_GROUP_ID: "sg-cluster",
-      },
+        TEST_CHART_FROM_BRANCH: "false",
+    };
+    const result = spawnSync("python3", ["-c", embedded[1].replace(/^ {10}/gm, "")], {
+      cwd: directory, encoding: "utf8", env,
     });
     if (result.error) throw result.error;
     assert.equal(result.status, 0, result.stderr);
@@ -125,6 +150,13 @@ test("warm-up applies the configured Argo application without resetting its sour
     assert.match(values, /securityGroupId: "sg-cluster"/);
     assert.match(values, /    - "subnet-a"\n    - "subnet-b"/);
     assert.equal(application.spec.source.targetRevision, "main");
+    const branchResult = spawnSync("python3", ["-c", embedded[1].replace(/^ {10}/gm, "")], {
+      cwd: directory, encoding: "utf8",
+      env: { ...env, TEST_CHART_FROM_BRANCH: "true", GITHUB_SHA: "a".repeat(40) },
+    });
+    if (branchResult.error) throw branchResult.error;
+    assert.equal(branchResult.status, 0, branchResult.stderr);
+    assert.equal(JSON.parse(fs.readFileSync(path.join(directory, "application.json"), "utf8")).spec.source.targetRevision, "a".repeat(40));
   } finally {
     fs.rmSync(directory, { recursive: true, force: true });
   }

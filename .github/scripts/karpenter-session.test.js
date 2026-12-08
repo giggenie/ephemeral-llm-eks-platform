@@ -15,7 +15,81 @@ test("Karpenter uses the existing instance profile instead of managing one", () 
   if (result.error) throw result.error;
   assert.equal(result.status, 0, result.stderr);
   assert.match(result.stdout, /instanceProfile: "test-profile"/);
+  assert.match(result.stdout, /amiFamily: AL2023/);
+  assert.match(result.stdout, /alias: al2023@latest/);
   assert.doesNotMatch(result.stdout, /^\s+role:/m);
+});
+
+test("model requests a GPU and the device plugin can run on GPU nodes", () => {
+  const model = spawnSync("helm", [
+    "template", "llm-session", "charts/session",
+    "--show-only", "templates/model-deployment.yaml",
+  ], { encoding: "utf8" });
+  if (model.error) throw model.error;
+  assert.equal(model.status, 0, model.stderr);
+  assert.match(model.stdout, /limits:\s*\n(?:\s+.*\n)*?\s+nvidia\.com\/gpu:\s*["']?1["']?/);
+  const result = spawnSync("helm", [
+    "template", "llm-session", "charts/session",
+    "--set", "karpenter.enabled=true",
+    "--show-only", "templates/nvidia-device-plugin.yaml",
+  ], { encoding: "utf8" });
+  if (result.error) throw result.error;
+  assert.equal(result.status, 0, result.stderr);
+  assert.match(result.stdout, /kind: DaemonSet[\s\S]*?nvidia-device-plugin/);
+  assert.match(result.stdout, /key: accelerator[\s\S]*?value: gpu[\s\S]*?effect: NoSchedule/);
+  assert.match(result.stdout, /mountPath: \/var\/lib\/kubelet\/device-plugins/);
+});
+
+test("model updates release a GPU before scheduling a replacement", () => {
+  const result = spawnSync("helm", [
+    "template", "llm-session", "charts/session",
+    "--show-only", "templates/model-deployment.yaml",
+  ], { encoding: "utf8" });
+  if (result.error) throw result.error;
+  assert.equal(result.status, 0, result.stderr);
+  assert.match(result.stdout, /strategy:\s*\n\s*type: RollingUpdate\s*\n\s*rollingUpdate:\s*\n\s*maxSurge: 0\s*\n\s*maxUnavailable: 1/);
+});
+
+test("model service account matches the IAM trust policy", () => {
+  const result = spawnSync("helm", [
+    "template", "llm-session", "charts/session",
+    "--show-only", "templates/model-deployment.yaml",
+  ], { encoding: "utf8" });
+  if (result.error) throw result.error;
+  assert.equal(result.status, 0, result.stderr);
+  const account = result.stdout.match(/serviceAccountName:\s*(\S+)/);
+  assert.ok(account);
+  const iam = fs.readFileSync("infra/session/iam-roles.tf", "utf8");
+  assert.ok(iam.includes(`system:serviceaccount:llm-session:${account[1]}`));
+});
+
+test("model artifact is verified, extracted, and mounted in the model container", () => {
+  const result = spawnSync("helm", [
+    "template", "llm-session", "charts/session",
+    "--set", "model.artifactUri=s3://example/model.tar.gz",
+    "--set", "model.sha256=0123456789abcdef",
+    "--show-only", "templates/model-deployment.yaml",
+  ], { encoding: "utf8" });
+  if (result.error) throw result.error;
+  assert.equal(result.status, 0, result.stderr);
+  assert.match(result.stdout, /name: hydrate-model[\s\S]*aws s3 cp[\s\S]*\/models\/model\.tar\.gz/);
+  assert.match(result.stdout, /name: extract-model[\s\S]*image: ["']?busybox:1\.36\.1["']?[\s\S]*sha256sum -c -[\s\S]*tar -xzf \/models\/model\.tar\.gz -C \/models/);
+  const container = result.stdout.replace(/\r\n/g, "\n").match(/- name: model\n([\s\S]*?)(?=\n\s{6}volumes:)/);
+  assert.ok(container);
+  assert.match(container[1], /volumeMounts:\s*\n\s*- name: model-storage\s*\n\s*mountPath: \/models/);
+});
+
+test("model checksum accepts uppercase hexadecimal input", () => {
+  const checksum = "ABCDEF0123456789".repeat(4);
+  const result = spawnSync("helm", [
+    "template", "llm-session", "charts/session",
+    "--set", "model.artifactUri=s3://example/model.tar.gz",
+    "--set-string", `model.sha256=${checksum}`,
+    "--show-only", "templates/model-deployment.yaml",
+  ], { encoding: "utf8" });
+  if (result.error) throw result.error;
+  assert.equal(result.status, 0, result.stderr);
+  assert.ok(result.stdout.includes(`echo "${checksum.toLowerCase()}  /models/model.tar.gz" | sha256sum -c -`));
 });
 
 test("session nodes have scoped SSM endpoint access and EKS authorization", () => {

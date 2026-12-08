@@ -17,6 +17,10 @@ on:
         required: false
         type: boolean
         default: false
+      test_restore_network_only:
+        required: false
+        type: boolean
+        default: false
 
 permissions:
   contents: read
@@ -137,6 +141,24 @@ jobs:
             fi
             echo "has_changes=true" >> "$GITHUB_OUTPUT"
           fi
+      - name: Guard isolated test network restoration
+        if: ${{ inputs.test_restore_network_only }}
+        working-directory: infra/foundation
+        run: |
+          test "$PROJECT_NAME" = "llm-sessions"
+          test "$GITHUB_REF" = "refs/heads/giggenie-unified-destroy-pipeline"
+          terraform show -json tfplan | jq -e '
+            [.resource_changes[] | select(.mode == "managed" and .change.actions != ["no-op"])] |
+            all(
+              (.address == "aws_eip.nat[0]" or
+               .address == "aws_nat_gateway.main[0]" or
+               .address == "aws_route.private_nat[0]" or
+               .address == "aws_vpc_endpoint.ssm[0]" or
+               .address == "aws_vpc_endpoint.ssmmessages[0]" or
+               .address == "aws_vpc_endpoint.ec2messages[0]") and
+              (.change.actions == ["create"] or
+               (.address == "aws_route.private_nat[0]" and .change.actions == ["update"]))
+            )' >/dev/null
       - uses: actions/upload-artifact@v4
         with:
           name: foundation-plan-${{ github.run_id }}

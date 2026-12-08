@@ -63,6 +63,9 @@ jobs:
     steps:
       - uses: actions/checkout@v4
       - uses: hashicorp/setup-terraform@v3
+      - uses: azure/setup-kubectl@v4
+        with:
+          version: v1.35.3
       - uses: aws-actions/configure-aws-credentials@v4
         with:
           aws-region: ${{ vars.AWS_REGION }}
@@ -77,7 +80,7 @@ jobs:
           set -euo pipefail
           sessions="$(node .github/scripts/destroy-safety.js discover)"
           test "$sessions" = "$EXPECTED_SESSIONS"
-      - name: Destroy validated sessions
+      - name: Validate session configurations
         working-directory: infra/session
         env:
           SESSIONS: ${{ needs.discover.outputs.sessions }}
@@ -100,6 +103,38 @@ jobs:
               -backend-config="key=sessions/${session}/terraform.tfstate" \
               -backend-config="region=${TF_VAR_aws_region}"
             terraform validate
+          done < <(jq -r '.[]' <<<"$SESSIONS")
+      - name: Clean up controller-managed session resources
+        env:
+          SESSIONS: ${{ needs.discover.outputs.sessions }}
+          PROJECT_NAME: ${{ vars.PROJECT_NAME }}
+          AWS_REGION: ${{ vars.AWS_REGION }}
+        run: |
+          set -euo pipefail
+          while IFS= read -r session; do
+            node .github/scripts/cleanup-session-kubernetes.js "$session"
+          done < <(jq -r '.[]' <<<"$SESSIONS")
+      - name: Destroy validated sessions
+        working-directory: infra/session
+        env:
+          SESSIONS: ${{ needs.discover.outputs.sessions }}
+          TF_VAR_aws_region: ${{ vars.AWS_REGION }}
+          TF_VAR_project_name: ${{ vars.PROJECT_NAME }}
+          TF_VAR_expires_at: "2099-01-01T00:00:00Z"
+          TF_VAR_foundation_state_bucket: ${{ vars.FOUNDATION_STATE_BUCKET }}
+          TF_VAR_eks_public_access_cidrs: ${{ vars.EKS_PUBLIC_ACCESS_CIDRS }}
+          TF_VAR_model_artifact_bucket: ${{ vars.MODEL_ARTIFACT_BUCKET }}
+          TF_VAR_model_artifact_key: ${{ vars.MODEL_ARTIFACT_KEY }}
+          TF_VAR_model_artifact_sha256: ${{ vars.MODEL_ARTIFACT_SHA256 }}
+        run: |
+          set -euo pipefail
+          while IFS= read -r session; do
+            [[ "$session" =~ ^[a-z0-9][a-z0-9-]{0,30}$ ]]
+            export TF_VAR_session_id="$session"
+            terraform init -input=false -reconfigure \
+              -backend-config="bucket=${TF_VAR_foundation_state_bucket}" \
+              -backend-config="key=sessions/${session}/terraform.tfstate" \
+              -backend-config="region=${TF_VAR_aws_region}"
             terraform destroy -auto-approve -input=false
           done < <(jq -r '.[]' <<<"$SESSIONS")
 

@@ -97,7 +97,10 @@ gateway deployments ready. Verification publishes `SessionVerified` only when
 those checks pass; it does not exercise an inference request.
 
 The session uses one `t3.medium` system node and one Karpenter controller
-replica. Karpenter's CRDs are managed by a separate Helm release so they can be
+replica. New sessions use EKS Kubernetes 1.35 with the STANDARD upgrade policy
+and AL2023 GPU nodes. EKS may automatically upgrade a cluster when its version
+leaves standard support; review component compatibility and update the pinned
+version before that date. Karpenter's CRDs are managed by a separate Helm release so they can be
 upgraded with the controller. Existing clusters that installed CRDs through an
 older controller chart need the
 [Karpenter CRD ownership migration](https://karpenter.sh/v1.9/troubleshooting/#helm-error-when-installing-the-karpenter-crd-chart)

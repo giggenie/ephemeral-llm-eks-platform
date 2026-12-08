@@ -22,7 +22,7 @@ resource "aws_iam_role" "model" {
       Condition = {
         StringEquals = {
           "${replace(aws_eks_cluster.session.identity[0].oidc[0].issuer, "https://", "")}:aud" = "sts.amazonaws.com"
-          "${replace(aws_eks_cluster.session.identity[0].oidc[0].issuer, "https://", "")}:sub" = "system:serviceaccount:llm-session:llm-session-model"
+          "${replace(aws_eks_cluster.session.identity[0].oidc[0].issuer, "https://", "")}:sub" = "system:serviceaccount:llm-session:llm-session-llm-session-model"
         }
       }
     }]

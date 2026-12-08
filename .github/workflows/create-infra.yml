@@ -11,6 +11,11 @@ on:
         description: "Exact model identifier (optional)"
         required: false
         type: string
+      test_chart_from_branch:
+        description: "Test this branch only in the isolated Kubernetes 1.35 session"
+        required: false
+        type: boolean
+        default: false
 
 permissions:
   contents: read
@@ -21,11 +26,27 @@ concurrency:
   cancel-in-progress: false
 
 jobs:
+  validate-test-target:
+    runs-on: ubuntu-latest
+    steps:
+      - name: Validate isolated test target
+        env:
+          TEST_CHART_FROM_BRANCH: ${{ inputs.test_chart_from_branch }}
+          SESSION_ID: ${{ inputs.session_id }}
+          PROJECT_NAME: ${{ vars.PROJECT_NAME }}
+        run: |
+          if [[ "$TEST_CHART_FROM_BRANCH" == "true" ]]; then
+            test "$SESSION_ID" = "test-k135-20261207"
+            test "$PROJECT_NAME" = "llm-sessions"
+            test "$GITHUB_REF" = "refs/heads/giggenie-unified-destroy-pipeline"
+          fi
   foundation:
+    needs: validate-test-target
     uses: ./.github/workflows/foundation-apply.yml
     with:
       state_bucket: ${{ vars.FOUNDATION_STATE_BUCKET }}
       orchestrated: true
+      test_restore_network_only: ${{ inputs.test_chart_from_branch }}
 
   session:
     needs: foundation
@@ -34,4 +55,5 @@ jobs:
       session_id: ${{ inputs.session_id }}
       model_name: ${{ inputs.model_name }}
       orchestrated: true
+      test_chart_from_branch: ${{ inputs.test_chart_from_branch }}
     secrets: inherit

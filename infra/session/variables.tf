@@ -20,7 +20,7 @@ variable "expires_at" {
 
 variable "cluster_version" {
   type    = string
-  default = "1.32"
+  default = "1.35"
 }
 
 variable "foundation_state_bucket" {

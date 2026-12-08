@@ -36,6 +36,9 @@ jobs:
     steps:
       - uses: actions/checkout@v4
       - uses: hashicorp/setup-terraform@v3
+      - uses: azure/setup-kubectl@v4
+        with:
+          version: v1.35.3
       - name: Validate destruction target
         env:
           SESSION_ID: ${{ inputs.session_id }}
@@ -55,6 +58,12 @@ jobs:
             -backend-config="bucket=${{ vars.FOUNDATION_STATE_BUCKET }}" \
             -backend-config="key=sessions/${{ inputs.session_id }}/terraform.tfstate" \
             -backend-config="region=${{ vars.AWS_REGION }}"
+      - name: Clean up controller-managed session resources
+        env:
+          PROJECT_NAME: ${{ vars.PROJECT_NAME }}
+          AWS_REGION: ${{ vars.AWS_REGION }}
+          SESSION_ID: ${{ inputs.session_id }}
+        run: node .github/scripts/cleanup-session-kubernetes.js "$SESSION_ID"
       - name: Terraform destroy
         working-directory: infra/session
         env:
